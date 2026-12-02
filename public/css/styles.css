@@ -1526,6 +1526,42 @@ input:focus, select:focus, textarea:focus {
   max-width: 360px;
 }
 
+.lobby-title-wrap {
+  flex: 1;
+}
+
+.ui-lang-switch {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--border-brass);
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--basalt-void);
+  flex-shrink: 0;
+}
+
+.ui-lang-btn {
+  border: 0;
+  background: transparent;
+  color: var(--parchment-muted);
+  font-family: var(--font-display);
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  padding: 5px 9px;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.ui-lang-btn:hover {
+  color: var(--parchment-ink);
+}
+
+.ui-lang-btn[aria-pressed="true"] {
+  background: rgba(200, 157, 84, 0.2);
+  color: var(--bright-brass);
+}
+
 @media (max-width: 640px) {
   .lobby-modal, .builder-modal, .handout-modal-card {
     padding: 20px 16px;

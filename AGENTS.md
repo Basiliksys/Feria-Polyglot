@@ -11,7 +11,7 @@
   - **Backend:** Node.js (`>=18`, на Render зафіксовано Node `22`), CommonJS (`server.js`), Express `^4.21.2`, `ws` `^8.18.0`. Інших npm-залежностей немає і додавати без потреби не варто.
   - **Frontend:** Vanilla JS без збирача/бандлера — класичні IIFE-модулі (`public/js/*.js`), `AudioWorklet` (`scrambler-worklet.js`), WebRTC P2P + бінарний WebSocket PCM-релей.
   - **Збереження стану:** Upstash Redis REST API (у production/Render без persistent disk) із локальним fallback/кешем (`data/runtime-state.json` у KV-режимі, `data/campaign-state.json` як seed).
-  - **Тести:** вбудований `node --test` (`npm test` — 83 тести у `test/*.test.js`).
+  - **Тести:** вбудований `node --test` (`npm test` — 87 тестів у `test/*.test.js`).
 
 ---
 
@@ -31,17 +31,19 @@
 ### Клієнт (`public/`)
 | Файл | Призначення |
 | --- | --- |
-| `public/index.html` | Розмітка лобі, голосової зали, конструктора мов, DM-панелі, рунічного чату, модалки сувоїв і підключення скриптів у чіткому порядку: `audio-protocol.js` → `dsp-bus-registry.js` → `peer-session.js` → `audio-engine.js` → `app.js`. |
-| `public/css/styles.css` | Темно-фентезійна стилістика (гримуар, гравіровані таблички, унціальні/small-caps шрифти, індикатори `.conn-dot`, `.session-status`). |
+| `public/index.html` | Розмітка лобі, голосової зали, конструктора мов, DM-панелі, рунічного чату, модалки сувоїв і підключення скриптів у чіткому порядку: `audio-protocol.js` → `dsp-bus-registry.js` → `peer-session.js` → `audio-engine.js` → `i18n.js` → `app.js`. |
+| `public/css/styles.css` | Темно-фентезійна стилістика (гримуар, гравіровані таблички, унціальні/small-caps шрифти, індикатори `.conn-dot`, `.session-status`, `.ui-lang-switch`). |
 | `public/js/audio-protocol.js` | UMD-модуль (браузер + `AudioWorklet` + Node): бінарний фрейм релею `v1` (`encodeRelayFrame`, `decodeRelayFrame`), `RelayPcmEncoder` (даунсемплінг у `24000 Hz`, чанки по `480` семплів = 20 мс, hold `800 ms`), `chunkRelayTargets` (макс. 8 ID у фреймі). |
 | `public/js/dsp-bus-registry.js` | UMD-модуль: `DspBusRegistry` із ref-counting — спільні DSP-шини на пару `mode|preset`, щоб не дублювати важкі `AudioWorkletNode` і `ConvolverNode` для кожного гравця. |
 | `public/js/peer-session.js` | UMD-модуль чистої WebRTC/сесійної логіки: `reconcilePeers`, `TransportStateMachine`, `PerfectNegotiator`, `shouldSendRelay`, `shouldPlayRelay`, `shouldSendSpeakingUpdate`, `capIceQueue`. |
 | `public/js/scrambler-worklet.js` | Два `AudioWorkletProcessor`: `PolyglotScramblerProcessor` (рандомізовані гранули, формантний синтез голосних, м’який подих приголосних `burstEnv = 0.4`, обхід шумодаву поза тарабарщиною) та `PolyglotRelayTapProcessor` (zero-copy перенесення Int16 PCM із аудіо-потоку). |
 | `public/js/audio-engine.js` | `PolyglotAudioEngine`: мікрофонний ланцюг (`HP 75Hz → LP 12kHz → DynamicsCompressorNode → 1.25x makeup → AnalyserNode → localGateGain → localDest` + `relayTap`), `DspBusRegistry`, перенесення `relaySources` при `attachPeerStream`, адаптивний `noiseFloor` (кап `0.0045`), анти-Edge `ensureKeepAliveAudio()` + `ensureRunning()`. |
-| `public/js/app.js` | UI-рендеринг, WebSocket-клієнт + авто-реконект, завантаження `/api/rtc-config` перед з’єднанням, `watchServerBuild()` (авто-reload при новому `buildId`), керування `RTCPeerConnection` через `TransportStateMachine` і `PerfectNegotiator`, локальне збереження в `localStorage`. |
+| `public/js/i18n.js` | UMD-модуль двомовного інтерфейсу (`EN / UK`, дефолт `en`, збереження в `localStorage` `feria_ui_lang`): словники `DICTS`, `BUILTIN_LANG_EN` для 15 стандартних мов, `t()`, `langName()`, `applyDom()`. |
+| `public/js/app.js` | UI-рендеринг (через `FeriaI18n`), WebSocket-клієнт + авто-реконект, завантаження `/api/rtc-config` перед з’єднанням, `watchServerBuild()` (авто-reload при новому `buildId`), керування `RTCPeerConnection` через `TransportStateMachine` і `PerfectNegotiator`, локальне збереження в `localStorage`. |
 
 ### Тести (`test/`)
 - `test/deployment-config.test.js` — перевіряє `render.yaml`, `package.json`, наявність ключових слів у `README.md`, `.gitignore` та `<script>`-теги в `public/index.html`.
+- `test/i18n.test.js` — перевіряє паритет ключів `en`/`uk` у `public/js/i18n.js`, інтерполяцію `t()` та локалізацію назв вбудованих мов `langName()`.
 - `test/security-hardening.test.js` — `NODE_ENV=production` без PIN, експорт лише через `POST`, rate-limit за IP, Origin-перевірка WS, `/api/rtc-config` (OpenRelay / custom TURN / Cloudflare TURN кеш), 503 health при збої KV, захист історії шепоту між сесіями, lock-захист від старого інстансу, graceful shutdown.
 - `test/integration.test.js` — повний життєвий цикл: руни/приховування мов, шепіт, відхилення великих фреймів, рестарт із відновленням зі fake-KV, бінарний та legacy-JSON PCM-релей.
 - `test/peer-session.test.js` — `reconcilePeers`, `TransportStateMachine`, `PerfectNegotiator` (включно з glare + відновленням ICE після `answer`).
@@ -124,6 +126,7 @@
 ```powershell
 # Перевірка синтаксису перед запуском тестів
 node --check server.js
+node --check public/js/i18n.js
 node --check public/js/app.js
 node --check public/js/audio-engine.js
 node --check public/js/peer-session.js
@@ -136,7 +139,7 @@ $env:NODE_ENV='production'; npm test
 npm start
 ```
 
-Очікуваний результат після змін: **усі 85/85 тестів** у `npm test` мають проходити (`fail 0`).
+Очікуваний результат після змін: **усі 87/87 тестів** у `npm test` мають проходити (`fail 0`).
 
 ---
 

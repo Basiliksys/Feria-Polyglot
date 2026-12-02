@@ -15,9 +15,13 @@
     <div class="lobby-modal codex-surface">
       <div class="lobby-header">
         <div class="brand-crest" aria-hidden="true">❖</div>
-        <div>
+        <div class="lobby-title-wrap">
           <h1>Feria Polyglot</h1>
-          <p class="subtitle">Магічний кодекс мов, шепоту та рунічних свитків світу Ферії</p>
+          <p class="subtitle" data-i18n="lobby_subtitle">Voice routing, telepathy whispers, and runic chronicle for Feria</p>
+        </div>
+        <div class="ui-lang-switch" role="group" aria-label="UI language">
+          <button type="button" class="ui-lang-btn" data-ui-lang="en" aria-pressed="true">EN</button>
+          <button type="button" class="ui-lang-btn" data-ui-lang="uk" aria-pressed="false">UK</button>
         </div>
       </div>
 
@@ -25,27 +29,27 @@
 
       <section class="lobby-section">
         <div class="section-heading">
-          <h2>Оберіть свого героя</h2>
-          <p class="section-lead">Натисніть на печатку персонажа, щоб увійти до голосової зали</p>
+          <h2 data-i18n="lobby_pick_hero">Choose your hero</h2>
+          <p class="section-lead" data-i18n="lobby_pick_hint">Select a character seal to enter the voice hall</p>
         </div>
         <div id="lobbyCharacters" class="lobby-char-grid">
           <!-- Populated via /api/lobby -->
         </div>
       </section>
 
-      <div class="codex-rule"><span>або</span></div>
+      <div class="codex-rule"><span data-i18n="lobby_or">or</span></div>
 
       <section class="lobby-section dm-login-box">
         <div class="dm-login-info">
           <span class="dm-crown" aria-hidden="true">♔</span>
           <div>
-            <h3>Місце Майстра (ГМ)</h3>
-            <p class="hint" id="dmPinHint">Керування мовами світу, заклинаннями, свитками та хронікою.</p>
+            <h3 data-i18n="lobby_dm_seat">Game Master Seat</h3>
+            <p class="hint" id="dmPinHint" data-i18n="lobby_dm_hint">Manage world languages, spells, scrolls, and the chronicle.</p>
           </div>
         </div>
         <form id="dmLoginForm" class="dm-login-form">
-          <input id="dmPinInput" type="password" placeholder="Код Майстра" autocomplete="off" />
-          <button type="submit" class="btn btn-brass">Увійти як Майстер</button>
+          <input id="dmPinInput" type="password" placeholder="GM PIN" data-i18n-placeholder="lobby_dm_pin_placeholder" autocomplete="off" />
+          <button type="submit" class="btn btn-brass" data-i18n="lobby_dm_enter">Enter as GM</button>
         </form>
       </section>
     </div>
@@ -57,9 +61,9 @@
       <div class="handout-modal-header">
         <div>
           <span id="handoutModalLangBadge" class="lang-badge"></span>
-          <h2 id="handoutModalTitle">Древній Напис</h2>
+          <h2 id="handoutModalTitle" data-i18n="handout_default_title">Ancient Inscription</h2>
         </div>
-        <button id="closeHandoutModal" class="btn btn-ghost btn-sm">✕ Закрити</button>
+        <button id="closeHandoutModal" class="btn btn-ghost btn-sm" data-i18n="close_btn">✕ Close</button>
       </div>
       <div id="handoutModalBody" class="handout-modal-body"></div>
       <div id="handoutModalMeta" class="handout-modal-meta"></div>
@@ -71,104 +75,104 @@
   <div id="langBuilderModal" class="overlay hidden">
     <div class="builder-modal codex-surface">
       <div class="builder-header">
-        <h2 id="langBuilderHeading">Конструктор мови чи шифру Ферії</h2>
+        <h2 id="langBuilderHeading" data-i18n="lb_title_new">Feria Language &amp; Cipher Builder</h2>
         <button id="closeLangBuilder" class="btn btn-ghost btn-sm">✕</button>
       </div>
       <form id="langBuilderForm" class="builder-form">
         <input type="hidden" id="lbId" />
         <div class="form-row">
-          <label>Назва мови
-            <input type="text" id="lbName" required maxlength="80" placeholder="Напр. Мова Тіньового Пророка" />
+          <label><span data-i18n="lb_name_label">Language name</span>
+            <input type="text" id="lbName" required maxlength="80" placeholder="e.g. Tongue of the Shadow Seer" data-i18n-placeholder="lb_name_placeholder" />
           </label>
-          <label>Походження
+          <label><span data-i18n="lb_origin_label">Origin</span>
             <select id="lbCategory">
-              <option value="feria">Світ Ферії</option>
-              <option value="standard">Стандартна D&amp;D</option>
-              <option value="exotic">Екзотична D&amp;D</option>
+              <option value="feria" data-i18n="lb_origin_feria">World of Feria</option>
+              <option value="standard" data-i18n="lb_origin_standard">Standard D&amp;D</option>
+              <option value="exotic" data-i18n="lb_origin_exotic">Exotic D&amp;D</option>
             </select>
           </label>
         </div>
         <div class="form-row three-col">
-          <label>Символ
+          <label><span data-i18n="lb_symbol_label">Glyph</span>
             <input type="text" id="lbIcon" value="✦" maxlength="4" />
           </label>
-          <label>Барва
+          <label><span data-i18n="lb_color_label">Color</span>
             <input type="color" id="lbColor" value="#c89d54" />
           </label>
-          <label>Писемність у хроніці
+          <label><span data-i18n="lb_script_label">Chronicle script</span>
             <select id="lbScriptStyle">
-              <option value="ancient">Давній Кірос (ΑΒΓѢѦ)</option>
-              <option value="elvish">Ельфійська в'язь (αεηθλ)</option>
-              <option value="runic">Дворфійські руни (ᚠᚢᚦᚨᚱ)</option>
-              <option value="infernal">Інфернальні символи (ΨΩ†‡∆)</option>
-              <option value="draconic">Драконячі знаки (ΔΛΣᚠᚲ)</option>
-              <option value="druidic">Друїдичні знаки (ᚠᚦ❦✿)</option>
-              <option value="alien">Глибинні гліфи (⊗⊕◈⌖)</option>
-              <option value="imperial">Імперський шифр (⌸⌖⌬01A)</option>
-              <option value="steppe">Степова писемність (ҚҒҢӨ)</option>
-              <option value="cipher">Злодійський шифр (†§※◊)</option>
+              <option value="ancient" data-i18n="lb_script_ancient">Kiros Ancient (ΑΒΓѢѦ)</option>
+              <option value="elvish" data-i18n="lb_script_elvish">Elvish Script (αεηθλ)</option>
+              <option value="runic" data-i18n="lb_script_runic">Dwarvish Runes (ᚠᚢᚦᚨᚱ)</option>
+              <option value="infernal" data-i18n="lb_script_infernal">Infernal Sigils (ΨΩ†‡∆)</option>
+              <option value="draconic" data-i18n="lb_script_draconic">Draconic Marks (ΔΛΣᚠᚲ)</option>
+              <option value="druidic" data-i18n="lb_script_druidic">Druidic Marks (ᚠᚦ❦✿)</option>
+              <option value="alien" data-i18n="lb_script_alien">Deep Glyphs (⊗⊕◈⌖)</option>
+              <option value="imperial" data-i18n="lb_script_imperial">Imperial Cipher (⌸⌖⌬01A)</option>
+              <option value="steppe" data-i18n="lb_script_steppe">Steppe Script (ҚҒҢӨ)</option>
+              <option value="cipher" data-i18n="lb_script_cipher">Thieves' Cipher (†§※◊)</option>
             </select>
           </label>
         </div>
 
         <div class="dsp-sliders-box">
           <div class="dsp-sliders-top">
-            <h3>Акустичний DSP-профіль тарабарщини</h3>
-            <button type="button" id="lbTestVoiceBtn" class="btn btn-sm btn-arcane">
-              Послухати через мій мікрофон
+            <h3 data-i18n="lb_dsp_heading">Acoustic vocoder profile</h3>
+            <button type="button" id="lbTestVoiceBtn" class="btn btn-sm btn-arcane" data-i18n="lb_test_voice">
+              Preview through my mic
             </button>
           </div>
 
           <div class="sliders-grid">
-            <label>Розмір складу (<span id="valGrain">150</span> мс)
+            <label><span data-i18n="lb_grain_label">Syllable grain</span> (<span id="valGrain">150</span> ms)
               <input type="range" id="lbGrain" min="85" max="240" step="5" value="150" />
             </label>
-            <label>Висота / Темп тону (<span id="valPitch">1.00</span>x)
+            <label><span data-i18n="lb_pitch_label">Pitch &amp; cadence</span> (<span id="valPitch">1.00</span>x)
               <input type="range" id="lbPitch" min="0.6" max="1.5" step="0.02" value="1.0" />
             </label>
-            <label>Зсув формант (<span id="valFormant">0</span> Гц)
+            <label><span data-i18n="lb_formant_label">Formant shift</span> (<span id="valFormant">0</span> Hz)
               <input type="range" id="lbFormant" min="-500" max="500" step="20" value="0" />
             </label>
-            <label>Демонічна суб-октава (<span id="valSub">0.00</span>)
+            <label><span data-i18n="lb_sub_label">Demonic sub-octave</span> (<span id="valSub">0.00</span>)
               <input type="range" id="lbSub" min="0" max="0.7" step="0.05" value="0" />
             </label>
-            <label>Кільцева модуляція (<span id="valRingHz">0</span> Гц)
+            <label><span data-i18n="lb_ring_hz_label">Ring modulation</span> (<span id="valRingHz">0</span> Hz)
               <input type="range" id="lbRingHz" min="0" max="200" step="5" value="0" />
             </label>
-            <label>Сила модуляції (<span id="valRingMix">0.00</span>)
+            <label><span data-i18n="lb_ring_mix_label">Modulation depth</span> (<span id="valRingMix">0.00</span>)
               <input type="range" id="lbRingMix" min="0" max="0.5" step="0.02" value="0" />
             </label>
-            <label>Відлуння / Реверб (<span id="valReverb">0.35</span>)
+            <label><span data-i18n="lb_reverb_label">Reverb tail</span> (<span id="valReverb">0.35</span>)
               <input type="range" id="lbReverb" min="0" max="0.8" step="0.05" value="0.35" />
             </label>
-            <label>Хорус (<span id="valChorus">0.20</span>)
+            <label><span data-i18n="lb_chorus_label">Chorus width</span> (<span id="valChorus">0.20</span>)
               <input type="range" id="lbChorus" min="0" max="0.8" step="0.05" value="0.2" />
             </label>
-            <label>Фільтр тембру
+            <label><span data-i18n="lb_filter_type_label">Timbre filter</span>
               <select id="lbFilterType">
-                <option value="bandpass">Bandpass (Резонанс)</option>
-                <option value="lowshelf">Low Shelf (Глибокий бас)</option>
-                <option value="highshelf">High Shelf (Кришталь)</option>
-                <option value="lowpass">Low Pass (Приглушено)</option>
-                <option value="allpass">Allpass (Нейтральний)</option>
+                <option value="bandpass" data-i18n="lb_filter_bandpass">Bandpass (Resonance)</option>
+                <option value="lowshelf" data-i18n="lb_filter_lowshelf">Low Shelf (Deep Bass)</option>
+                <option value="highshelf" data-i18n="lb_filter_highshelf">High Shelf (Crystalline)</option>
+                <option value="lowpass" data-i18n="lb_filter_lowpass">Low Pass (Muffled)</option>
+                <option value="allpass" data-i18n="lb_filter_allpass">Allpass (Neutral)</option>
               </select>
             </label>
-            <label>Частота фільтра (<span id="valFilterFreq">1200</span> Гц)
+            <label><span data-i18n="lb_filter_freq_label">Filter frequency</span> (<span id="valFilterFreq">1200</span> Hz)
               <input type="range" id="lbFilterFreq" min="200" max="4500" step="50" value="1200" />
             </label>
           </div>
         </div>
 
         <div id="lbKnownCharsSection" class="lb-known-chars-box">
-          <div class="lb-known-label">Хто з героїв знає цю мову</div>
+          <div class="lb-known-label" data-i18n="lb_known_chars_label">Characters fluent in this language</div>
           <div id="lbKnownCharsWrap" class="lb-known-grid"></div>
         </div>
 
         <div class="builder-footer">
-          <button type="button" id="lbDeleteBtn" class="btn btn-danger hidden">Видалити мову</button>
+          <button type="button" id="lbDeleteBtn" class="btn btn-danger hidden" data-i18n="lb_delete_btn">Delete language</button>
           <div class="builder-footer-right">
-            <button type="button" id="lbCancelBtn" class="btn btn-ghost">Скасувати</button>
-            <button type="submit" class="btn btn-brass">Зберегти мову</button>
+            <button type="button" id="lbCancelBtn" class="btn btn-ghost" data-i18n="lb_cancel_btn">Cancel</button>
+            <button type="submit" class="btn btn-brass" data-i18n="lb_save_btn">Save language</button>
           </div>
         </div>
       </form>
@@ -183,8 +187,8 @@
         <div class="identity-pill">
           <span id="myAvatarIcon" class="identity-icon">❖</span>
           <div>
-            <div id="myDisplayName" class="identity-name">Герой</div>
-            <div id="myRoleTitle" class="identity-sub">Роль</div>
+            <div id="myDisplayName" class="identity-name" data-i18n="hero_fallback">Hero</div>
+            <div id="myRoleTitle" class="identity-sub" data-i18n="role_fallback">Role</div>
           </div>
         </div>
         <div id="myBuffsBar" class="buffs-bar"></div>
@@ -192,45 +196,50 @@
 
       <div class="topbar-controls">
         <div class="mic-group">
-          <button id="micToggleBtn" class="btn btn-mic" title="Увімкнути або вимкнути мікрофон">
+          <button id="micToggleBtn" class="btn btn-mic" title="Mute or unmute microphone" data-i18n-title="mic_toggle_title">
             <span id="micBtnIcon" class="mic-dot"></span>
-            <span id="micBtnLabel">Мікрофон</span>
+            <span id="micBtnLabel" data-i18n="mic_label">Microphone</span>
           </button>
-          <div class="mic-meter" title="Рівень сигналу мікрофона і поріг шумодаву">
+          <div class="mic-meter" title="Microphone signal level and noise gate threshold" data-i18n-title="mic_meter_title">
             <div id="micLevelBar" class="mic-level-fill"></div>
-            <div id="micGateMarker" class="mic-gate-marker" title="Поріг шумодаву"></div>
+            <div id="micGateMarker" class="mic-gate-marker" title="Noise gate threshold" data-i18n-title="mic_gate_title"></div>
           </div>
-          <select id="micSelect" class="select-compact" title="Вибір мікрофона">
-            <option value="">Стандартний мікрофон</option>
+          <select id="micSelect" class="select-compact" title="Choose microphone" data-i18n-title="mic_select_title">
+            <option value="" data-i18n="mic_default_opt">Default microphone</option>
           </select>
         </div>
 
-        <label class="toggle-pill noise-gate-pill" title="Відсікає фоновий шум кімнати та клавіатури, коли ви мовчите">
-          <span>Шумодав <strong id="noiseGateLabel">15%</strong></span>
+        <label class="toggle-pill noise-gate-pill" title="Suppresses room hum and keyboard clicks when you are not speaking" data-i18n-title="noise_gate_title">
+          <span><span data-i18n="noise_gate_label">Noise gate</span> <strong id="noiseGateLabel">15%</strong></span>
           <input type="range" id="noiseGateSlider" min="0" max="100" step="5" value="15" />
         </label>
 
-        <label class="toggle-pill" title="Ті, хто знає мову, чують розбірливий голос із легким тематичним забарвленням">
+        <label class="toggle-pill" title="Fluent listeners hear intelligible speech with subtle thematic coloration" data-i18n-title="atmo_title">
           <input type="checkbox" id="atmosphericToggle" checked />
-          <span>Атмосферний тембр</span>
+          <span data-i18n="atmo_label">Atmospheric timbre</span>
         </label>
 
-        <label id="dmHearGibberishWrap" class="toggle-pill hidden" title="Дозволяє Майстру тимчасово чути не-Загальні мови гравців у вигляді тарабарщини">
+        <label id="dmHearGibberishWrap" class="toggle-pill hidden" title="Lets the GM temporarily hear non-Common speech as player gibberish" data-i18n-title="dm_gibberish_title">
           <input type="checkbox" id="dmHearGibberishToggle" />
-          <span>Чути тарабарщину як гравці</span>
+          <span data-i18n="dm_gibberish_label">Hear gibberish like players</span>
         </label>
 
         <div class="self-monitor-group">
-          <button id="selfMonitorBtn" class="btn btn-ghost btn-sm" title="Почути свій власний голос у навушниках">
-            Тест голосу
+          <button id="selfMonitorBtn" class="btn btn-ghost btn-sm" title="Hear your own processed voice in headphones" data-i18n-title="self_monitor_title" data-i18n="self_monitor_btn">
+            Voice test
           </button>
-          <select id="selfMonitorMode" class="select-compact hidden" title="Режим самопрослуховування">
-            <option value="gibberish">Чути як Тарабарщину</option>
-            <option value="atmospheric">Чути як Розуміючий</option>
+          <select id="selfMonitorMode" class="select-compact hidden" title="Self-monitor preview mode" data-i18n-title="self_monitor_mode_title">
+            <option value="gibberish" data-i18n="self_monitor_gibberish">Hear as Gibberish</option>
+            <option value="atmospheric" data-i18n="self_monitor_atmo">Hear as Fluent</option>
           </select>
         </div>
 
-        <button id="switchCharBtn" class="btn btn-ghost btn-sm" title="Повернутися до вибору персонажа">Вийти</button>
+        <div class="ui-lang-switch" role="group" aria-label="UI language">
+          <button type="button" class="ui-lang-btn" data-ui-lang="en" aria-pressed="true">EN</button>
+          <button type="button" class="ui-lang-btn" data-ui-lang="uk" aria-pressed="false">UK</button>
+        </div>
+
+        <button id="switchCharBtn" class="btn btn-ghost btn-sm" title="Return to character selection" data-i18n-title="leave_title" data-i18n="leave_btn">Leave</button>
       </div>
     </header>
 
@@ -238,16 +247,16 @@
     <div id="activeLangBanner" class="active-lang-banner hidden">
       <div class="active-lang-banner-text">
         <span id="activeLangBannerIcon">❧</span>
-        <span>Зараз звучить мова: <strong id="activeLangBannerName">Ельфійська</strong></span>
+        <span><span data-i18n="active_lang_prefix">Speaking now:</span> <strong id="activeLangBannerName">Elvish</strong></span>
       </div>
-      <button id="resetToCommonBtn" class="btn btn-sm btn-light">Повернутися на Загальну</button>
+      <button id="resetToCommonBtn" class="btn btn-sm btn-light" data-i18n="return_common">Return to Common</button>
     </div>
 
     <!-- Smart Reply Prompt Banner -->
     <div id="replyPromptBanner" class="reply-prompt-banner hidden">
-      <div id="replyPromptText">До вас звертаються мовою!</div>
+      <div id="replyPromptText" data-i18n="reply_prompt_default">Someone is addressing you in a shared tongue!</div>
       <div class="reply-prompt-actions">
-        <button id="replyPromptAcceptBtn" class="btn btn-sm btn-brass">Перемкнутися і відповісти цією мовою</button>
+        <button id="replyPromptAcceptBtn" class="btn btn-sm btn-brass" data-i18n="reply_prompt_accept">Switch and reply in this tongue</button>
         <button id="replyPromptDismissBtn" class="btn btn-sm btn-ghost">✕</button>
       </div>
     </div>
@@ -260,9 +269,9 @@
           <!-- Whisper / Telepathy Active Banner -->
           <div id="whisperActiveBanner" class="whisper-banner hidden">
             <div>
-              <span>Телепатичний шепіт для: <strong id="whisperTargetLabel"></strong> — інші не чують вас</span>
+              <span><span data-i18n="whisper_active_prefix">Telepathic whisper to:</span> <strong id="whisperTargetLabel"></strong> — <span data-i18n="whisper_active_suffix">others cannot hear you</span></span>
             </div>
-            <button id="stopWhisperBtn" type="button" class="btn btn-sm btn-light">Завершити шепіт</button>
+            <button id="stopWhisperBtn" type="button" class="btn btn-sm btn-light" data-i18n="whisper_stop">End whisper</button>
           </div>
 
           <!-- Focal Centerpiece: Active Tongue Altar -->
@@ -270,16 +279,16 @@
             <div class="altar-seal" id="altarSealIcon">◈</div>
             <div class="altar-info">
               <div class="altar-title-row">
-                <h2 id="altarLangName">Загальна</h2>
+                <h2 id="altarLangName">Common</h2>
                 <span id="altarRuneSample" class="altar-rune-sample"></span>
               </div>
-              <p id="altarStatusText" class="altar-status">Голос звучить вільно — вас розуміють усі присутні</p>
+              <p id="altarStatusText" class="altar-status" data-i18n="altar_status_common">Your voice carries freely — everyone at the table understands you</p>
             </div>
-            <button id="altarResetBtn" type="button" class="btn btn-sm btn-ghost hidden">На Загальну</button>
+            <button id="altarResetBtn" type="button" class="btn btn-sm btn-ghost hidden" data-i18n="altar_reset">To Common</button>
           </div>
 
           <div class="panel-header">
-            <h3>Доступні мови</h3>
+            <h3 data-i18n="available_langs">Available languages</h3>
             <span id="hoverUnderstandHint" class="hover-hint"></span>
           </div>
           <div id="languageButtonsContainer" class="language-groups">
@@ -290,12 +299,12 @@
         <!-- Voice Room Participants -->
         <section class="panel peers-panel">
           <div class="panel-header">
-            <h2>Голосова зала (<span id="onlineCount">1</span>)</h2>
+            <h2><span data-i18n="voice_hall">Voice Hall</span> (<span id="onlineCount">1</span>)</h2>
             <div id="sessionStatus" class="session-status" data-state="connecting" role="status" aria-live="polite">
               <span class="session-status-dot" aria-hidden="true"></span>
-              <span id="sessionStatusText">Підключення...</span>
+              <span id="sessionStatusText" data-i18n="session_connecting">Connecting...</span>
             </div>
-            <span class="sub-hint">Невідомі мови спотворюються наживо та приховують свою назву</span>
+            <span class="sub-hint" data-i18n="voice_hall_hint">Unknown tongues are scrambled live and keep their name hidden</span>
           </div>
           <div id="peersGrid" class="peers-grid">
             <!-- Self + Remote Peer Cards -->
@@ -305,21 +314,21 @@
         <!-- DM Dashboard (Only visible for DM) -->
         <section id="dmDashboard" class="panel dm-panel hidden">
           <div id="dmBackupRestoreBanner" class="dm-backup-banner hidden">
-            <div id="dmBackupRestoreText">Знайдено локальну резервну копію кампанії в браузері (можливо, сервер Render прокинувся після сну).</div>
+            <div id="dmBackupRestoreText" data-i18n="dm_backup_default">A local campaign backup was found in your browser.</div>
             <div class="dm-backup-actions">
-              <button id="restoreBackupBtn" type="button" class="btn btn-sm btn-brass">Відновити з бекапу</button>
+              <button id="restoreBackupBtn" type="button" class="btn btn-sm btn-brass" data-i18n="dm_restore_btn">Restore backup</button>
               <button id="dismissBackupBtn" type="button" class="btn btn-sm btn-ghost">✕</button>
             </div>
           </div>
 
           <div class="panel-header">
-            <h2>Панель Майстра</h2>
+            <h2 data-i18n="dm_panel_title">Game Master Panel</h2>
             <div class="dm-header-actions">
-              <button id="exportStateBtn" type="button" class="btn btn-ghost btn-sm" title="Зберегти мови, героїв та хроніку у JSON-файл">Експорт JSON</button>
-              <button id="importStateBtn" type="button" class="btn btn-ghost btn-sm" title="Відновити стан кампанії з JSON-файлу">Імпорт JSON</button>
+              <button id="exportStateBtn" type="button" class="btn btn-ghost btn-sm" title="Download languages, characters, and chronicle as JSON" data-i18n-title="dm_export_title" data-i18n="dm_export_btn">Export JSON</button>
+              <button id="importStateBtn" type="button" class="btn btn-ghost btn-sm" title="Restore campaign state from a JSON file" data-i18n-title="dm_import_title" data-i18n="dm_import_btn">Import JSON</button>
               <input type="file" id="importStateFile" accept=".json,application/json" class="hidden" />
-              <button id="resetAllDialoguesBtn" class="btn btn-ghost btn-sm">Скинути всі діалоги</button>
-              <button id="openLangBuilderBtn" class="btn btn-brass btn-sm">+ Нова мова / шифр</button>
+              <button id="resetAllDialoguesBtn" class="btn btn-ghost btn-sm" data-i18n="dm_reset_dialogues">Reset all dialogues</button>
+              <button id="openLangBuilderBtn" class="btn btn-brass btn-sm" data-i18n="dm_new_lang_btn">+ New language / cipher</button>
             </div>
           </div>
 
@@ -328,11 +337,11 @@
           </div>
 
           <form id="dmAddCharForm" class="dm-add-char-form">
-            <input type="text" id="newCharName" placeholder="Ім'я нового героя" required />
-            <input type="text" id="newCharTitle" placeholder="Титул або клас" />
+            <input type="text" id="newCharName" placeholder="New hero name" data-i18n-placeholder="dm_new_char_name" required />
+            <input type="text" id="newCharTitle" placeholder="Title or class" data-i18n-placeholder="dm_new_char_title" />
             <input type="text" id="newCharIcon" value="❖" maxlength="4" class="input-icon" />
             <input type="color" id="newCharColor" value="#c89d54" class="input-color" />
-            <button type="submit" class="btn btn-sm btn-arcane">+ Додати героя</button>
+            <button type="submit" class="btn btn-sm btn-arcane" data-i18n="dm_add_char_btn">+ Add hero</button>
           </form>
         </section>
       </div>
@@ -341,19 +350,19 @@
       <aside class="right-column panel chat-panel">
         <div class="panel-header chat-panel-header">
           <div>
-            <h2>Хроніка та Рунічні Написи</h2>
+            <h2 data-i18n="chat_title">Chronicle &amp; Runic Inscriptions</h2>
           </div>
           <div class="chat-header-tools">
-            <span id="chatWritingLangBadge" class="lang-badge">◈ Загальна</span>
-            <button id="clearChatBtn" type="button" class="btn btn-sm btn-danger hidden" title="Очистити всю хроніку повідомлень">
-              Очистити хроніку
+            <span id="chatWritingLangBadge" class="lang-badge">◈ Common</span>
+            <button id="clearChatBtn" type="button" class="btn btn-sm btn-danger hidden" title="Clear all chronicle messages" data-i18n-title="chat_clear_title" data-i18n="chat_clear_btn">
+              Clear chronicle
             </button>
           </div>
         </div>
 
         <div id="chatMessages" class="chat-messages">
-          <div class="chat-empty-state">
-            Записи з'являться тут. Текст шифрується на сервері залежно від обраної мови мовця.
+          <div class="chat-empty-state" data-i18n="chat_empty">
+            Messages and ancient inscriptions appear here. Text is sealed on the server per listener.
           </div>
         </div>
 
@@ -361,13 +370,13 @@
           <div id="dmHandoutControls" class="dm-handout-controls hidden">
             <label class="checkbox-inline">
               <input type="checkbox" id="isHandoutCheck" />
-              <span>Надіслати як Древній Свиток або напис</span>
+              <span data-i18n="chat_send_handout">Send as Ancient Scroll or Inscription</span>
             </label>
-            <input type="text" id="handoutTitleInput" class="hidden" placeholder="Заголовок напису (напр. Обеліск у трюмі)" />
+            <input type="text" id="handoutTitleInput" class="hidden" placeholder="Scroll title (e.g. Obelisk in the Hold)" data-i18n-placeholder="chat_handout_placeholder" />
           </div>
           <div class="chat-input-row">
-            <textarea id="chatInput" rows="2" placeholder="Записати фразу обраною мовою або текст напису..."></textarea>
-            <button type="submit" class="btn btn-brass">Записати</button>
+            <textarea id="chatInput" rows="2" placeholder="Write in the selected language or inscription text..." data-i18n-placeholder="chat_input_placeholder"></textarea>
+            <button type="submit" class="btn btn-brass" data-i18n="chat_send_btn">Send</button>
           </div>
         </form>
       </aside>
@@ -381,6 +390,7 @@
   <script src="/js/dsp-bus-registry.js"></script>
   <script src="/js/peer-session.js"></script>
   <script src="/js/audio-engine.js"></script>
+  <script src="/js/i18n.js"></script>
   <script src="/js/app.js"></script>
 </body>
 </html>

@@ -32,6 +32,7 @@
   };
 
   const audioEngine = new window.PolyglotAudioEngine();
+  const { t, langName, applyDom, setLang, getLang } = window.FeriaI18n;
 
   const state = {
     ws: null,
@@ -77,7 +78,11 @@
     activeHandoutMsgId: null,
     isBuilderPreviewing: false,
     builderPreviewPrevious: null, // self-monitor state before "Test voice"
-    languageSelectionPending: null // optimistic active-language choice awaiting server confirmation
+    languageSelectionPending: null, // optimistic active-language choice awaiting server confirmation
+    lobbyData: null,
+    sessionStatus: 'connecting',
+    sessionStatusKey: 'session_connecting',
+    sessionStatusVars: null
   };
 
   // Lets the audio engine re-check transport state after its own async work;
@@ -142,12 +147,15 @@
     }
   }
 
-  function setSessionStatus(status, text) {
+  function setSessionStatus(status, key, vars) {
+    state.sessionStatus = status;
+    state.sessionStatusKey = key;
+    state.sessionStatusVars = vars || null;
     const el = $('sessionStatus');
     if (!el) return;
     el.dataset.state = status;
     const label = $('sessionStatusText');
-    if (label) label.textContent = text;
+    if (label) label.textContent = t(key, vars);
   }
 
   const DEFAULT_GLYPHS = {
@@ -214,7 +222,37 @@
     const banner = $('whisperActiveBanner');
     if (banner) banner.classList.add('hidden');
     const input = $('chatInput');
-    if (input) input.placeholder = 'Записати фразу обраною мовою або текст напису...';
+    if (input) input.placeholder = t('chat_input_placeholder');
+  }
+
+  function renderLobby(data) {
+    const pinHint = $('dmPinHint');
+    if (pinHint) {
+      pinHint.textContent = data.defaultPin
+        ? t('lobby_dm_hint_local', { pin: data.defaultPin })
+        : t('lobby_dm_hint_env');
+    }
+    $('lobbyError').classList.add('hidden');
+
+    const grid = $('lobbyCharacters');
+    grid.innerHTML = '';
+
+    data.characters.forEach((char) => {
+      const btn = document.createElement('button');
+      btn.className = 'lobby-char-card';
+      btn.innerHTML = `
+        <div class="char-avatar-badge" style="background:${char.avatarColor}22;border:1px solid ${char.avatarColor}">
+          ${escapeHtml(char.icon)}
+        </div>
+        <div>
+          <div class="lobby-char-name">${escapeHtml(char.name)}</div>
+          <div class="lobby-char-title">${escapeHtml(char.title)}</div>
+          ${char.online ? `<span class="online-pill">${escapeHtml(t('lobby_online_pill'))}</span>` : ''}
+        </div>
+      `;
+      btn.addEventListener('click', () => connectAndJoin({ role: 'player', characterId: char.id }));
+      grid.appendChild(btn);
+    });
   }
 
   // -------------------- LOBBY --------------------
@@ -231,33 +269,8 @@
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
       if (data.buildId) state.serverBuildId = data.buildId;
-      const pinHint = $('dmPinHint');
-      if (pinHint) {
-        pinHint.textContent = data.defaultPin
-          ? `Керування мовами світу, заклинаннями, свитками та хронікою. Локальний код: ${data.defaultPin}`
-          : 'Керування мовами світу, заклинаннями, свитками та хронікою. Код Майстра задано адміністратором сервера.';
-      }
-      $('lobbyError').classList.add('hidden');
-
-      const grid = $('lobbyCharacters');
-      grid.innerHTML = '';
-
-      data.characters.forEach((char) => {
-        const btn = document.createElement('button');
-        btn.className = 'lobby-char-card';
-        btn.innerHTML = `
-          <div class="char-avatar-badge" style="background:${char.avatarColor}22;border:1px solid ${char.avatarColor}">
-            ${escapeHtml(char.icon)}
-          </div>
-          <div>
-            <div class="lobby-char-name">${escapeHtml(char.name)}</div>
-            <div class="lobby-char-title">${escapeHtml(char.title)}</div>
-            ${char.online ? '<span class="online-pill">● У кімнаті</span>' : ''}
-          </div>
-        `;
-        btn.addEventListener('click', () => connectAndJoin({ role: 'player', characterId: char.id }));
-        grid.appendChild(btn);
-      });
+      state.lobbyData = data;
+      renderLobby(data);
 
       const params = new URLSearchParams(window.location.search);
       const preselectChar = params.get('char');
@@ -266,10 +279,10 @@
       }
     } catch (err) {
       if (attempt < 3) {
-        showLobbyError('Сервер прокидається... зачекайте кілька секунд.');
+        showLobbyError(t('lobby_waking'));
         setTimeout(() => loadLobby(attempt + 1), 2500 * (attempt + 1));
       } else {
-        showLobbyError('Не вдалося завантажити список персонажів із сервера.');
+        showLobbyError(t('lobby_load_error'));
       }
     }
   }
@@ -324,7 +337,7 @@
       try { state.ws.close(); } catch {}
     }
     setSessionStatus(state.clientId ? 'reconnecting' : 'connecting',
-      state.clientId ? 'Відновлення з’єднання...' : 'Підключення...');
+      state.clientId ? 'session_reconnecting' : 'session_connecting');
 
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const ws = new WebSocket(`${proto}//${window.location.host}`);
@@ -333,7 +346,7 @@
 
     ws.onopen = () => {
       if (state.ws !== ws) return;
-      setSessionStatus('syncing', 'Синхронізація...');
+      setSessionStatus('syncing', 'session_syncing');
       wsSend({ type: 'JOIN', relayProtocol: 2, ...joinPayload });
     };
 
@@ -364,19 +377,19 @@
       if (state.ws !== ws || state.intentionalLeave) return;
       if (!state.clientId) {
         if (attempt < 3) {
-          showLobbyError('Сервер прокидається... повторюємо підключення.');
+          showLobbyError(t('lobby_ws_waking'));
           state.reconnectTimer = setTimeout(() => connectAndJoin(joinPayload, attempt + 1), 2500 * (attempt + 1));
         }
         return;
       }
       state.reconnectAttempt++;
       if (state.reconnectAttempt > 8) {
-        setSessionStatus('offline', 'З’єднання втрачено');
-        showToast('Не вдалося відновити з’єднання. Оновіть сторінку.');
+        setSessionStatus('offline', 'session_offline_lost');
+        showToast(t('session_lost_toast'));
         return;
       }
       const delay = Math.min(30000, 1000 * (2 ** Math.max(0, state.reconnectAttempt - 1)));
-      setSessionStatus('reconnecting', `Відновлення з’єднання... (спроба ${state.reconnectAttempt})`);
+      setSessionStatus('reconnecting', 'session_reconnecting_attempt', { n: state.reconnectAttempt });
       state.reconnectTimer = setTimeout(() => connectAndJoin(joinPayload, state.reconnectAttempt), delay);
     };
   }
@@ -391,7 +404,7 @@
     if (state.ws) {
       try { state.ws.close(1000, 'User left'); } catch {}
     }
-    setSessionStatus('offline', 'Ви вийшли');
+    setSessionStatus('offline', 'session_offline_left');
   }
 
   window.addEventListener('beforeunload', () => {
@@ -419,7 +432,7 @@
         // The server clears whisper state on JOIN but does not echo it back.
         clearWhisperUi();
         state.reconnectAttempt = 0;
-        setSessionStatus('online', 'З’єднано');
+        setSessionStatus('online', 'session_online');
         const joinedPeers = msg.peers || [];
 
         $('lobbyOverlay').classList.add('hidden');
@@ -477,15 +490,15 @@
 
       case 'IMPORT_SUCCESS':
         $('dmBackupRestoreBanner').classList.add('hidden');
-        showToast('Кампанію та хроніку відновлено з резервної копії.');
+        showToast(t('toast_import_success'));
         break;
 
       case 'LANGUAGE_SAVED': {
-        const verb = msg.action === 'deleted'
-          ? 'видалено'
-          : (msg.action === 'updated' ? 'оновлено та збережено' : 'створено та збережено');
-        const note = msg.storageMode === 'local' ? ' (локальний кеш)' : '';
-        showToast(`Мову «${msg.languageName}» ${verb}${note}.`);
+        const key = msg.action === 'deleted'
+          ? 'toast_lang_deleted'
+          : (msg.action === 'updated' ? 'toast_lang_updated' : 'toast_lang_created');
+        const note = msg.storageMode === 'local' ? t('toast_local_cache_note') : '';
+        showToast(t(key, { name: langName(msg.languageId, msg.languageName), note }));
         break;
       }
 
@@ -494,11 +507,11 @@
           state.whisperTarget = {
             clientId: msg.targetClientId,
             characterId: msg.targetCharacterId,
-            name: msg.targetName || 'Співрозмовник'
+            name: msg.targetName || t('whisper_target_fallback')
           };
           $('whisperTargetLabel').textContent = state.whisperTarget.name;
           $('whisperActiveBanner').classList.remove('hidden');
-          $('chatInput').placeholder = `Телепатичний шепіт для ${state.whisperTarget.name}...`;
+          $('chatInput').placeholder = t('whisper_chat_placeholder', { name: state.whisperTarget.name });
         } else {
           clearWhisperUi();
         }
@@ -575,9 +588,9 @@
 
       case 'FORCED_LANGUAGE_NOTICE':
         if (msg.active) {
-          showToast(`Майстер увімкнув Режим Діалогу: ви зараз говорите мовою «${msg.languageName}».`);
+          showToast(t('toast_dialogue_on', { lang: langName(msg.languageId, msg.languageName) }));
         } else {
-          showToast('Режим Діалогу завершено — ви повернулися на Загальну мову.');
+          showToast(t('toast_dialogue_off'));
         }
         break;
 
@@ -719,7 +732,7 @@
     } catch (err) {
       state.micEnabled = false;
       updateMicButtonUi();
-      showToast('Мікрофон недоступний (режим слухача). Натисніть «Мікрофон», щоб надати доступ або перевірте HTTPS.');
+      showToast(t('mic_unavailable'));
     }
   }
 
@@ -733,7 +746,7 @@
       mics.forEach((m, i) => {
         const opt = document.createElement('option');
         opt.value = m.deviceId;
-        opt.textContent = m.label || `Мікрофон ${i + 1}`;
+        opt.textContent = m.label || t('mic_label', { n: i + 1 });
         select.appendChild(opt);
       });
       if (prev && mics.some((m) => m.deviceId === prev)) {
@@ -749,11 +762,11 @@
     icon.textContent = '';
     if (!state.micEnabled) {
       btn.classList.add('muted');
-      label.textContent = 'Увімкнути мік';
+      label.textContent = t('mic_enable');
       return;
     }
     btn.classList.toggle('muted', state.micMuted);
-    label.textContent = state.micMuted ? 'Вимкнено' : 'Мікрофон';
+    label.textContent = state.micMuted ? t('mic_muted') : t('mic_label', { n: '' }).trim();
   }
 
   $('micToggleBtn').addEventListener('click', async () => {
@@ -833,11 +846,11 @@
   });
 
   function formatConnStateLabel(connState) {
-    if (connState === 'connected') return '<span class="conn-dot connected"></span><span>Прямий зв’язок</span>';
-    if (connState === 'relay') return '<span class="conn-dot relay"></span><span>Ретранслятор</span>';
-    if (connState === 'reconnecting') return '<span class="conn-dot reconnecting"></span><span>Перепідключення...</span>';
-    if (connState === 'failed') return '<span class="conn-dot failed"></span><span>Немає зв’язку</span>';
-    return '<span class="conn-dot connecting"></span><span>З’єднання...</span>';
+    if (connState === 'connected') return `<span class="conn-dot connected"></span><span>${escapeHtml(t('conn_connected'))}</span>`;
+    if (connState === 'relay') return `<span class="conn-dot relay"></span><span>${escapeHtml(t('conn_relay'))}</span>`;
+    if (connState === 'reconnecting') return `<span class="conn-dot reconnecting"></span><span>${escapeHtml(t('conn_reconnecting'))}</span>`;
+    if (connState === 'failed') return `<span class="conn-dot failed"></span><span>${escapeHtml(t('conn_failed'))}</span>`;
+    return `<span class="conn-dot connecting"></span><span>${escapeHtml(t('conn_connecting'))}</span>`;
   }
 
   function setPeerConnState(peerId, connState) {
@@ -1210,7 +1223,7 @@
   }
 
   async function reconnectPeer(peerId) {
-    showToast('Перепідключення аудіо-з’єднання...');
+    showToast(t('peer_reconnect_toast'));
     getTransport(peerId).manualReconnect(Date.now());
     try {
       await restartIce(peerId);
@@ -1254,8 +1267,8 @@
   function renderIdentityHeader() {
     if (state.role === 'dm') {
       $('myAvatarIcon').textContent = '♔';
-      $('myDisplayName').textContent = 'Майстер (ГМ)';
-      $('myRoleTitle').textContent = 'Володіє всіма мовами світу';
+      $('myDisplayName').textContent = t('dm_name');
+      $('myRoleTitle').textContent = t('dm_role_title');
       $('myBuffsBar').innerHTML = '';
       return;
     }
@@ -1303,6 +1316,7 @@
 
   function updateActiveLanguageVisuals() {
     const lang = getLanguage(state.activeLanguageId) || { id: 'common', name: 'Загальна', icon: '◈', color: '#c89d54', scriptStyle: 'common' };
+    const displayLangName = langName(lang);
     const shell = $('appShell');
     const isForeign = lang.id !== 'common';
     const accentColor = isForeign ? lang.color : '#c89d54';
@@ -1311,19 +1325,19 @@
     shell.classList.toggle('foreign-lang-active', isForeign);
 
     $('altarSealIcon').textContent = lang.icon;
-    $('altarLangName').textContent = lang.name;
+    $('altarLangName').textContent = displayLangName;
     $('altarRuneSample').textContent = ALTAR_RUNE_SAMPLES[lang.scriptStyle] || '';
     $('altarStatusText').textContent = isForeign
-      ? 'Непосвячені чують лише тарабарщину та бачать рунічний шифр'
-      : 'Голос звучить вільно — вас розуміють усі присутні';
+      ? t('altar_status_foreign')
+      : t('altar_status_common');
     $('altarResetBtn').classList.toggle('hidden', !isForeign);
 
     const banner = $('activeLangBanner');
     banner.classList.toggle('hidden', !isForeign);
     $('activeLangBannerIcon').textContent = lang.icon;
-    $('activeLangBannerName').textContent = lang.name;
+    $('activeLangBannerName').textContent = displayLangName;
 
-    $('chatWritingLangBadge').textContent = `${lang.icon} ${lang.name}`;
+    $('chatWritingLangBadge').textContent = `${lang.icon} ${displayLangName}`;
     $('chatWritingLangBadge').style.borderColor = accentColor;
 
     if (!state.isBuilderPreviewing) {
@@ -1339,9 +1353,9 @@
     container.innerHTML = '';
 
     const categories = [
-      { key: 'standard', label: 'Стандартні мови' },
-      { key: 'exotic', label: 'Екзотичні та таємні' },
-      { key: 'feria', label: 'Мови та шифри Ферії' }
+      { key: 'standard', label: t('cat_standard') },
+      { key: 'exotic', label: t('cat_exotic') },
+      { key: 'feria', label: t('cat_feria') }
     ];
 
     categories.forEach((cat) => {
@@ -1349,7 +1363,7 @@
       if (groupLangs.length === 0) return;
 
       const wrap = document.createElement('div');
-      wrap.innerHTML = `<div class="lang-cat-label">${cat.label}</div>`;
+      wrap.innerHTML = `<div class="lang-cat-label">${escapeHtml(cat.label)}</div>`;
       const grid = document.createElement('div');
       grid.className = 'lang-btn-grid';
 
@@ -1358,12 +1372,12 @@
         btn.type = 'button';
         btn.className = `lang-btn ${state.activeLanguageId === lang.id ? 'active' : ''}`;
         btn.style.setProperty('--lang-color', lang.color);
-        btn.innerHTML = `<span class="lang-btn-icon">${escapeHtml(lang.icon)}</span><span class="lang-btn-name">${escapeHtml(lang.name)}</span>`;
+        btn.innerHTML = `<span class="lang-btn-icon">${escapeHtml(lang.icon)}</span><span class="lang-btn-name">${escapeHtml(langName(lang))}</span>`;
 
         if (state.role === 'dm' && lang.id !== 'common') {
           const editSpan = document.createElement('span');
           editSpan.className = 'lang-edit-trigger';
-          editSpan.title = 'Налаштувати звук і руни';
+          editSpan.title = t('lang_edit_title');
           editSpan.textContent = '❖';
           editSpan.addEventListener('click', (e) => {
             e.stopPropagation();
@@ -1400,9 +1414,10 @@
       (c) => langId === 'common' || c.comprehendLanguages || c.tongues || (c.languages || []).includes(langId)
     );
     const names = matchingChars.map((c) => c.name);
+    const lName = langName(lang);
     $('hoverUnderstandHint').textContent = names.length
-      ? `Розуміють (${lang?.name}): ${names.join(', ')}`
-      : `Розуміють (${lang?.name}): ніхто з гравців!`;
+      ? t('understand_some', { lang: lName, names: names.join(', ') })
+      : t('understand_none', { lang: lName });
 
     document.querySelectorAll('.peer-card').forEach((card) => {
       const charId = card.dataset.characterId;
@@ -1437,7 +1452,11 @@
     }
 
     state.replyPromptLang = peer;
-    $('replyPromptText').innerHTML = `<strong>${escapeHtml(peer.displayName)}</strong> говорить мовою <strong>${escapeHtml(peer.languageIcon)} ${escapeHtml(peer.languageName)}</strong>`;
+    $('replyPromptText').innerHTML = t('reply_prompt_msg', {
+      name: escapeHtml(peer.displayName),
+      icon: escapeHtml(peer.languageIcon),
+      lang: escapeHtml(langName(peer.languageId, peer.languageName))
+    });
     $('replyPromptBanner').classList.remove('hidden');
 
     clearTimeout(state.replyPromptTimer);
@@ -1469,12 +1488,12 @@
           ${state.role === 'dm' ? '♔' : (state.character?.icon || '❖')}
         </div>
         <div>
-          <div class="peer-name">${escapeHtml(state.role === 'dm' ? 'Майстер (ГМ)' : state.character?.name)} (Ви)</div>
-          <div class="peer-title">${escapeHtml(state.role === 'dm' ? 'Game Master' : state.character?.title || '')}</div>
+          <div class="peer-name">${escapeHtml(state.role === 'dm' ? t('dm_name') : state.character?.name)} ${escapeHtml(t('you_suffix'))}</div>
+          <div class="peer-title">${escapeHtml(state.role === 'dm' ? t('dm_short_title') : state.character?.title || '')}</div>
         </div>
       </div>
       <div class="peer-lang-status" style="border-left: 3px solid ${selfLang.color}">
-        <span>${escapeHtml(selfLang.icon)} ${escapeHtml(selfLang.name)}</span>
+        <span>${escapeHtml(selfLang.icon)} ${escapeHtml(langName(selfLang))}</span>
       </div>
     `;
     grid.appendChild(selfCard);
@@ -1493,18 +1512,21 @@
         (state.whisperTarget.clientId === peer.clientId ||
           (peer.characterId && state.whisperTarget.characterId === peer.characterId));
 
+      const peerDisplayName = peer.role === 'dm' ? t('dm_name') : peer.displayName;
+      const whisperToMeSuffix = peer.isWhisperToMe ? ` ${t('whisper_to_me_suffix')}` : '';
+
       let statusHtml;
       if (peer.mutedByWhisper) {
         statusHtml = `<div class="peer-lang-status unknown">
-             <span>Таємний шепіт (не вам)</span>
+             <span>${escapeHtml(t('whisper_muted_status'))}</span>
            </div>`;
       } else if (peer.understood) {
         statusHtml = `<div class="peer-lang-status" style="border-left:3px solid ${peer.languageColor}">
-             <span>${escapeHtml(peer.languageIcon)} ${escapeHtml(peer.languageName)}${peer.isWhisperToMe ? ' (Шепіт вам)' : ''}</span>
+             <span>${escapeHtml(peer.languageIcon)} ${escapeHtml(langName(peer.languageId, peer.languageName))}${escapeHtml(whisperToMeSuffix)}</span>
            </div>`;
       } else {
         statusHtml = `<div class="peer-lang-status unknown">
-             <span>? Невідома мова${peer.isWhisperToMe ? ' (Шепіт вам)' : ''}</span>
+             <span>${escapeHtml(t('peer_unknown_lang'))}${escapeHtml(whisperToMeSuffix)}</span>
              <span class="mystic-runes-anim">ᚠᚦᚱ</span>
            </div>`;
       }
@@ -1515,7 +1537,7 @@
             ${peer.icon}
           </div>
           <div>
-            <div class="peer-name">${escapeHtml(peer.displayName)}</div>
+            <div class="peer-name">${escapeHtml(peerDisplayName)}</div>
             <div class="peer-title">${escapeHtml(peer.title || '')}</div>
           </div>
         </div>
@@ -1523,17 +1545,17 @@
         <div class="peer-conn-row">
           <span class="peer-conn-label">${formatConnStateLabel(connState)}</span>
           <div class="peer-actions-row">
-            <button type="button" class="btn btn-sm btn-ghost peer-whisper-btn ${isWhisperingToThis ? 'btn-active' : ''}" title="Телепатичний шепіт лише цьому гравцю" aria-label="Телепатичний шепіт для ${escapeHtml(peer.displayName)}" aria-pressed="${isWhisperingToThis ? 'true' : 'false'}">
-              Шепіт
+            <button type="button" class="btn btn-sm btn-ghost peer-whisper-btn ${isWhisperingToThis ? 'btn-active' : ''}" title="${escapeHtml(t('peer_whisper_title'))}" aria-label="${escapeHtml(t('peer_whisper_btn'))}: ${escapeHtml(peerDisplayName)}" aria-pressed="${isWhisperingToThis ? 'true' : 'false'}">
+              ${escapeHtml(t('peer_whisper_btn'))}
             </button>
-            <button type="button" class="btn btn-sm btn-ghost peer-reconnect-btn" title="Перепідключити звук" aria-label="Перепідключити звук для ${escapeHtml(peer.displayName)}">↻</button>
+            <button type="button" class="btn btn-sm btn-ghost peer-reconnect-btn" title="${escapeHtml(t('peer_reconnect_title'))}" aria-label="${escapeHtml(t('peer_reconnect_title'))}: ${escapeHtml(peerDisplayName)}">↻</button>
           </div>
         </div>
         <div class="peer-volume-row">
-          <button type="button" class="btn btn-sm btn-ghost peer-mute-btn" title="Вимкнути або увімкнути звук учасника" aria-label="Звук ${escapeHtml(peer.displayName)}" aria-pressed="${pref.muted ? 'true' : 'false'}">
-            ${pref.muted ? 'Тихо' : 'Звук'}
+          <button type="button" class="btn btn-sm btn-ghost peer-mute-btn" title="${escapeHtml(t('peer_sound_title'))}" aria-label="${escapeHtml(t('peer_sound_btn'))}: ${escapeHtml(peerDisplayName)}" aria-pressed="${pref.muted ? 'true' : 'false'}">
+            ${escapeHtml(pref.muted ? t('peer_mute_btn') : t('peer_sound_btn'))}
           </button>
-          <input type="range" min="0" max="2" step="0.05" value="${pref.volume}" aria-label="Гучність: ${escapeHtml(peer.displayName)}" />
+          <input type="range" min="0" max="2" step="0.05" value="${pref.volume}" aria-label="${escapeHtml(peerDisplayName)}" />
           <span class="peer-vol-pct">${volPct}%</span>
         </div>
       `;
@@ -1544,7 +1566,7 @@
         const nextMuted = !cur.muted;
         setPeerAudioPref(peer, { muted: nextMuted });
         audioEngine.setPeerMuted(peer.clientId, nextMuted);
-        muteBtn.textContent = nextMuted ? 'Тихо' : 'Звук';
+        muteBtn.textContent = nextMuted ? t('peer_mute_btn') : t('peer_sound_btn');
       });
 
       const slider = card.querySelector('input[type="range"]');
@@ -1601,6 +1623,9 @@
       const activeLang = getLanguage(state.activeLanguageId);
       const isForced = !!char.forcedLanguage;
       const forcedLangObj = isForced ? getLanguage(char.forcedLanguage) : null;
+      const dialogueLabel = isForced
+        ? t('dm_dialogue_active', { lang: langName(forcedLangObj || { id: char.forcedLanguage, name: '' }) })
+        : t('dm_dialogue_start', { lang: langName(activeLang || 'common') });
 
       row.innerHTML = `
         <div class="dm-char-header">
@@ -1615,7 +1640,7 @@
           </div>
           <div class="dm-char-actions">
             <button class="btn btn-sm ${isForced ? 'btn-active' : ''}" data-action="dialogue">
-              ${isForced ? `Діалог: ${escapeHtml(forcedLangObj?.name || '')}` : `Діалог (${escapeHtml(activeLang?.name || 'Загальна')})`}
+              ${escapeHtml(dialogueLabel)}
             </button>
             <button class="btn btn-sm ${char.comprehendLanguages ? 'btn-active' : ''}" data-action="comprehend">
               Comprehend Languages
@@ -1623,7 +1648,7 @@
             <button class="btn btn-sm ${char.tongues ? 'btn-active' : ''}" data-action="tongues">
               Tongues
             </button>
-            <button class="btn btn-sm btn-danger" data-action="delete" title="Видалити персонажа">Видалити</button>
+            <button class="btn btn-sm btn-danger" data-action="delete" title="${escapeHtml(t('dm_delete_char_title'))}">${escapeHtml(t('dm_delete_char_btn'))}</button>
           </div>
         </div>
         <div class="dm-lang-chips"></div>
@@ -1656,7 +1681,7 @@
       });
 
       row.querySelector('[data-action="delete"]').addEventListener('click', () => {
-        if (confirm(`Видалити персонажа «${char.name}»?`)) {
+        if (confirm(t('dm_confirm_delete_char', { name: char.name }))) {
           wsSend({ type: 'DM_DELETE_CHARACTER', characterId: char.id });
         }
       });
@@ -1669,7 +1694,7 @@
         chip.type = 'button';
         chip.className = `dm-chip ${isKnown ? 'known' : ''}`;
         chip.style.setProperty('--chip-color', lang.color);
-        chip.textContent = `${lang.icon} ${lang.name}`;
+        chip.textContent = `${lang.icon} ${langName(lang)}`;
         chip.addEventListener('click', () => {
           wsSend({ type: 'DM_TOGGLE_CHAR_LANGUAGE', characterId: char.id, languageId: lang.id });
         });
@@ -1700,8 +1725,11 @@
 
       if (cachedCount > serverCount && Array.isArray(cached.languages) && Array.isArray(cached.characters)) {
         state.pendingBackupSnapshot = sanitizeSnapshotIcons(cached);
-        $('dmBackupRestoreText').textContent =
-          `У браузері є резервна копія кампанії (повідомлень: ${cached.messages?.length || 0}, мов: ${cached.languages?.length || 0}, героїв: ${cached.characters?.length || 0}). Відновити її на сервері?`;
+        $('dmBackupRestoreText').textContent = t('dm_backup_found', {
+          msgs: cached.messages?.length || 0,
+          langs: cached.languages?.length || 0,
+          chars: cached.characters?.length || 0
+        });
         $('dmBackupRestoreBanner').classList.remove('hidden');
       } else {
         saveDmBackup(serverSnap);
@@ -1753,7 +1781,7 @@
         const snapshot = sanitizeSnapshotIcons(JSON.parse(reader.result));
         wsSend({ type: 'DM_IMPORT_STATE', snapshot });
       } catch {
-        showToast('Не вдалося прочитати JSON-файл резервної копії.');
+        showToast(t('toast_import_bad_json'));
       }
       e.target.value = '';
     };
@@ -1772,7 +1800,7 @@
       type: 'DM_CREATE_CHARACTER',
       character: {
         name,
-        title: $('newCharTitle').value.trim() || 'Авантюрист',
+        title: $('newCharTitle').value.trim() || t('dm_default_char_title'),
         icon: sanitizeGlyph($('newCharIcon').value.trim(), null, '❖'),
         avatarColor: $('newCharColor').value || '#c89d54',
         languages: ['common']
@@ -1845,7 +1873,7 @@
   function openLangBuilder(lang = null) {
     $('langBuilderModal').classList.remove('hidden');
     if (lang) {
-      $('langBuilderHeading').textContent = `Редагування мови: ${lang.name}`;
+      $('langBuilderHeading').textContent = t('lb_title_edit', { name: langName(lang) });
       $('lbId').value = lang.id;
       $('lbName').value = lang.name;
       $('lbCategory').value = lang.category || 'feria';
@@ -1866,7 +1894,7 @@
       $('lbFilterFreq').value = p.filterFreq ?? 1200;
       $('lbDeleteBtn').classList.toggle('hidden', lang.id === 'common');
     } else {
-      $('langBuilderHeading').textContent = 'Конструктор мови чи шифру Ферії';
+      $('langBuilderHeading').textContent = t('lb_title_new');
       $('lbId').value = '';
       $('lbName').value = '';
       $('lbCategory').value = 'feria';
@@ -1943,9 +1971,9 @@
 
   $('lbDeleteBtn').addEventListener('click', () => {
     const id = $('lbId').value;
-    if (id && id !== 'common' && confirm('Видалити цю мову з кампанії?')) {
+    if (id && id !== 'common' && confirm(t('lb_confirm_delete'))) {
       if (!state.ws || state.ws.readyState !== WebSocket.OPEN) {
-        showToast('Немає зв’язку з сервером — спробуйте за секунду.');
+        showToast(t('toast_no_ws'));
         return;
       }
       wsSend({ type: 'DM_DELETE_LANGUAGE', languageId: id });
@@ -1958,11 +1986,11 @@
     const id = $('lbId').value.trim();
     const name = $('lbName').value.trim();
     if (!name || name.length > 80) {
-      showToast('Назва мови має містити від 1 до 80 символів.');
+      showToast(t('lb_err_name_len'));
       return;
     }
     if (!state.ws || state.ws.readyState !== WebSocket.OPEN) {
-      showToast('Немає зв’язку з сервером — спробуйте за секунду.');
+      showToast(t('toast_no_ws'));
       return;
     }
     const knownByCharacterIds = [...$('lbKnownCharsWrap').querySelectorAll('input[type="checkbox"]:checked')]
@@ -1987,7 +2015,7 @@
 
   // -------------------- RUNIC CHAT & HANDOUTS --------------------
   $('clearChatBtn').addEventListener('click', () => {
-    if (confirm('Очистити всю хроніку повідомлень?')) {
+    if (confirm(t('chat_confirm_clear'))) {
       wsSend({ type: 'CLEAR_CHAT' });
     }
   });
@@ -2032,7 +2060,7 @@
   function renderChatMessages() {
     const box = $('chatMessages');
     if (!state.messages.length) {
-      box.innerHTML = '<div class="chat-empty-state">Повідомлення та древні написи з\'являться тут. Текст шифрується на сервері залежно від мови мовця!</div>';
+      box.innerHTML = `<div class="chat-empty-state">${escapeHtml(t('chat_empty'))}</div>`;
       return;
     }
 
@@ -2043,26 +2071,26 @@
       const card = document.createElement('div');
       card.className = `chat-msg ${msg.isHandout ? 'handout' : ''}`;
 
-      const timeStr = new Date(msg.timestamp).toLocaleTimeString('uk-UA', { hour: '2-digit', minute: '2-digit' });
+      const timeStr = new Date(msg.timestamp).toLocaleTimeString(getLang() === 'en' ? 'en-US' : 'uk-UA', { hour: '2-digit', minute: '2-digit' });
       const langDisplay = state.role === 'dm' && msg.originalLanguageName && msg.languageId !== msg.originalLanguageId
-        ? `${msg.languageIcon} ${msg.originalLanguageName}`
-        : `${msg.languageIcon} ${msg.languageName}`;
+        ? `${msg.languageIcon} ${langName(msg.originalLanguageId, msg.originalLanguageName)}`
+        : `${msg.languageIcon} ${langName(msg.languageId, msg.languageName)}`;
 
       const badges = [];
       if (msg.isWhisper) {
-        badges.push(`<span class="whisper-badge">Телепатія${msg.whisperTargetName ? ` → ${escapeHtml(msg.whisperTargetName)}` : ''}</span>`);
+        badges.push(`<span class="whisper-badge">${escapeHtml(t('chat_badge_telepathy'))}${msg.whisperTargetName ? ` → ${escapeHtml(msg.whisperTargetName)}` : ''}</span>`);
       }
       if (msg.partiallyDeciphered) {
-        badges.push(`<span class="decipher-badge">Розшифровано на ${msg.revealPercent}%</span>`);
+        badges.push(`<span class="decipher-badge">${escapeHtml(t('chat_badge_deciphered', { pct: msg.revealPercent }))}</span>`);
       }
       if (msg.translatedForParty) {
-        badges.push(`<span class="translated-badge">Переклав: ${escapeHtml(msg.translatedBy || 'Гравець')}</span>`);
+        badges.push(`<span class="translated-badge">${escapeHtml(t('chat_badge_translated', { name: msg.translatedBy || t('player_fallback') }))}</span>`);
       }
       if (state.role === 'dm' && msg.revealMap) {
         Object.entries(msg.revealMap).forEach(([charId, pct]) => {
           if (pct > 0) {
             const label = charId === 'ALL'
-              ? 'Усі'
+              ? t('chat_all_short')
               : (state.characters.find((c) => c.id === charId)?.name || charId);
             badges.push(`<span class="decipher-badge">${escapeHtml(label)}: ${pct}%</span>`);
           }
@@ -2080,7 +2108,7 @@
             ${escapeHtml(langDisplay)}
           </span>
         </div>
-        ${msg.isHandout ? `<strong>${escapeHtml(msg.title || 'Древній Свиток / Напис')}</strong>` : ''}
+        ${msg.isHandout ? `<strong>${escapeHtml(msg.title || t('handout_scroll_default'))}</strong>` : ''}
         <div class="chat-msg-body ${msg.understood ? '' : 'runic-text'}">${escapeHtml(msg.text)}</div>
         ${badges.length ? `<div class="chat-msg-badges">${badges.join('')}</div>` : ''}
         <div class="chat-msg-controls"></div>
@@ -2094,7 +2122,7 @@
         const openBtn = document.createElement('button');
         openBtn.type = 'button';
         openBtn.className = 'btn btn-sm btn-brass';
-        openBtn.textContent = 'Відкрити Свиток';
+        openBtn.textContent = t('chat_open_scroll');
         openBtn.addEventListener('click', () => openHandoutModal(msg));
         controls.appendChild(openBtn);
       }
@@ -2106,7 +2134,7 @@
         const transBtn = document.createElement('button');
         transBtn.type = 'button';
         transBtn.className = 'btn btn-sm btn-arcane';
-        transBtn.textContent = 'Перекласти групі';
+        transBtn.textContent = t('chat_translate_party');
         transBtn.addEventListener('click', () => {
           wsSend({ type: 'TRANSLATE_FOR_PARTY', messageId: msg.id });
         });
@@ -2120,7 +2148,7 @@
         targetSel.className = 'select-compact';
         const optAll = document.createElement('option');
         optAll.value = 'ALL';
-        optAll.textContent = 'Усі гравці';
+        optAll.textContent = t('chat_all_players');
         targetSel.appendChild(optAll);
         state.characters.forEach((c) => {
           const opt = document.createElement('option');
@@ -2139,7 +2167,7 @@
           b.type = 'button';
           b.className = 'btn btn-sm btn-ghost';
           b.textContent = `${pct}%`;
-          b.title = `Розшифрувати на ${pct}%`;
+          b.title = t('chat_reveal_title', { pct });
           b.addEventListener('click', () => {
             wsSend({
               type: 'REVEAL_MESSAGE',
@@ -2157,8 +2185,8 @@
         const delBtn = document.createElement('button');
         delBtn.type = 'button';
         delBtn.className = 'btn btn-sm btn-danger chat-msg-delete-btn';
-        delBtn.textContent = 'Видалити';
-        delBtn.title = 'Видалити повідомлення з хроніки для всіх';
+        delBtn.textContent = t('chat_delete_btn');
+        delBtn.title = t('chat_delete_title');
         delBtn.addEventListener('click', () => {
           wsSend({ type: 'DELETE_MESSAGE', messageId: msg.id });
         });
@@ -2180,10 +2208,10 @@
   function openHandoutModal(msg) {
     state.activeHandoutMsgId = msg.id;
     $('handoutModal').classList.remove('hidden');
-    $('handoutModalTitle').textContent = msg.title || 'Древній Свиток / Напис';
+    $('handoutModalTitle').textContent = msg.title || t('handout_scroll_default');
 
     const badge = $('handoutModalLangBadge');
-    badge.textContent = `${msg.languageIcon} ${msg.languageName}`;
+    badge.textContent = `${msg.languageIcon} ${langName(msg.languageId, msg.languageName)}`;
     badge.style.borderColor = msg.languageColor;
 
     const body = $('handoutModalBody');
@@ -2191,8 +2219,8 @@
     body.classList.toggle('runic-text', !msg.understood);
 
     const metaParts = [];
-    if (msg.partiallyDeciphered) metaParts.push(`Розшифровано слів: ${msg.revealPercent}%`);
-    if (msg.translatedForParty) metaParts.push(`Переклав: ${msg.translatedBy}`);
+    if (msg.partiallyDeciphered) metaParts.push(t('handout_deciphered_words', { pct: msg.revealPercent }));
+    if (msg.translatedForParty) metaParts.push(t('handout_translated_by', { name: msg.translatedBy }));
     $('handoutModalMeta').textContent = metaParts.join(' • ');
 
     const actions = $('handoutModalActions');
@@ -2200,7 +2228,7 @@
     if (msg.understood && !msg.translatedForParty && msg.languageId !== 'common') {
       const btn = document.createElement('button');
       btn.className = 'btn btn-arcane';
-      btn.textContent = 'Поділитися перекладом з групою';
+      btn.textContent = t('handout_share_translation');
       btn.addEventListener('click', () => {
         wsSend({ type: 'TRANSLATE_FOR_PARTY', messageId: msg.id });
       });
@@ -2209,7 +2237,7 @@
     if (state.role === 'dm') {
       const delBtn = document.createElement('button');
       delBtn.className = 'btn btn-danger';
-      delBtn.textContent = 'Видалити напис';
+      delBtn.textContent = t('handout_delete');
       delBtn.addEventListener('click', () => {
         wsSend({ type: 'DELETE_MESSAGE', messageId: msg.id });
       });
@@ -2230,6 +2258,28 @@
       .replace(/"/g, '&quot;');
   }
 
+  function applyUiLanguage(lang) {
+    setLang(lang);
+    applyDom(document);
+    if (state.lobbyData) renderLobby(state.lobbyData);
+    updateMicButtonUi();
+    if (state.sessionStatusKey) {
+      setSessionStatus(state.sessionStatusKey, state.sessionStatusVars, state.sessionStatus);
+    }
+    if (state.clientId) {
+      renderIdentityHeader();
+      renderLanguagePanel();
+      updateActiveLanguageVisuals();
+      renderPeersGrid();
+      renderChatMessages();
+      if (state.role === 'dm') renderDmDashboard();
+    }
+  }
+
+  document.querySelectorAll('.ui-lang-btn').forEach((btn) => {
+    btn.addEventListener('click', () => applyUiLanguage(btn.dataset.uiLang));
+  });
+
   document.addEventListener('click', () => {
     if (audioEngine.ctx?.state === 'suspended') {
       audioEngine.ctx.resume().catch(() => {});
@@ -2246,5 +2296,6 @@
   });
 
   // Boot
+  applyDom(document);
   loadLobby();
 })();
