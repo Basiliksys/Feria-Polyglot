@@ -432,3 +432,30 @@ test('short keyboard/mouse clicks do not open the noise gate', async () => {
     engine.teardownLocalPipeline();
   }
 });
+
+test('self-monitor builder preview updates DSP params in place without leaking worklets', async () => {
+  const engine = createEngine();
+  await engine.ensureInitialized();
+  engine.rawLocalStream = { getAudioTracks: () => [{ enabled: true }] };
+
+  await engine.enableSelfMonitor(true);
+  const initialWorklets = engine.ctx.workletCount;
+  assert.equal(initialWorklets, 1);
+  assert.equal(engine.selfMonitorChain.dedicatedBus, true);
+
+  // Simulate dragging sliders rapidly across dozens of preset variations.
+  for (let i = 0; i < 25; i++) {
+    engine.updateSelfLanguagePreset({
+      id: 'preview',
+      dspPreset: { ...PRESET, pitchRatio: 0.7 + i * 0.02, filterFreq: 800 + i * 50 }
+    });
+  }
+
+  assert.equal(engine.ctx.workletCount, initialWorklets, 'no extra AudioWorkletNodes created while dragging sliders');
+  assert.equal(engine.buses.size, 0, 'dedicated preview bus does not pollute shared DspBusRegistry');
+  const pitchVal = engine.selfMonitorChain.bus.scrambler.parameters.get('pitchRatio').value;
+  assert.ok(Math.abs(pitchVal - (0.7 + 24 * 0.02)) < 0.001);
+
+  await engine.enableSelfMonitor(false);
+  assert.equal(engine.selfMonitorChain, null);
+});

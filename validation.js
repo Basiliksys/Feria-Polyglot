@@ -126,6 +126,11 @@ function validateWsMessage(data) {
       }
       if (language.category !== undefined && !CATEGORIES.has(language.category)) return 'Invalid category';
       if (language.dspPreset !== undefined && !isPlainObject(language.dspPreset)) return 'Invalid DSP preset';
+      if (data.knownByCharacterIds !== undefined &&
+          (!Array.isArray(data.knownByCharacterIds) || data.knownByCharacterIds.length > 100 ||
+            !data.knownByCharacterIds.every(isId))) {
+        return 'Invalid knownByCharacterIds';
+      }
       return null;
     }
 

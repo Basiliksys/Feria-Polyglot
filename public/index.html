@@ -78,7 +78,7 @@
         <input type="hidden" id="lbId" />
         <div class="form-row">
           <label>Назва мови
-            <input type="text" id="lbName" required placeholder="Напр. Мова Тіньового Пророка" />
+            <input type="text" id="lbName" required maxlength="80" placeholder="Напр. Мова Тіньового Пророка" />
           </label>
           <label>Походження
             <select id="lbCategory">
@@ -157,6 +157,11 @@
               <input type="range" id="lbFilterFreq" min="200" max="4500" step="50" value="1200" />
             </label>
           </div>
+        </div>
+
+        <div id="lbKnownCharsSection" class="lb-known-chars-box">
+          <div class="lb-known-label">Хто з героїв знає цю мову</div>
+          <div id="lbKnownCharsWrap" class="lb-known-grid"></div>
         </div>
 
         <div class="builder-footer">

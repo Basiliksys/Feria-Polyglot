@@ -371,3 +371,104 @@ test('Binary PCM relay routes by target, rewrites spoofed senders and keeps lega
     carol.ws.close();
   });
 
+test('Live language creation, long names, character assignment, persistence, and safe deletion',
+  { timeout: 60000 }, async (t) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'feria-lang-live-'));
+    const kv = await startFakeKv();
+    const port = await freePort();
+    const env = {
+      PORT: String(port),
+      HOST: '127.0.0.1',
+      STATE_DIR: dir,
+      STATE_KEY: `feria:lang-live:${Date.now()}`,
+      UPSTASH_REDIS_REST_URL: kv.url,
+      UPSTASH_REDIS_REST_TOKEN: 'test-token',
+      FERIA_DM_PIN: PIN
+    };
+
+    let server = await startServer(env);
+    t.after(async () => {
+      await stopServer(server);
+      await kv.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    });
+
+    const dm = await connectClient(port);
+    const liora = await connectClient(port);
+    const amenemhet = await connectClient(port);
+    dm.send({ type: 'JOIN', role: 'dm', pin: PIN });
+    liora.send({ type: 'JOIN', role: 'player', characterId: 'liora' });
+    amenemhet.send({ type: 'JOIN', role: 'player', characterId: 'amenemhet' });
+    await dm.waitFor('JOIN_SUCCESS');
+    await liora.waitFor('JOIN_SUCCESS');
+    await amenemhet.waitFor('JOIN_SUCCESS');
+
+    // Create a language with a 76-char Ukrainian name and assign it to Liora immediately.
+    dm.clear();
+    liora.clear();
+    amenemhet.clear();
+    const longName = 'Стародавній_Діалект_Тіньового_Оракула_Північних_Гір_та_Затонулих_Храмів_Ферії';
+    const beforeSave = await fetch(`http://127.0.0.1:${port}/api/health`).then((r) => r.json()).then((h) => h.lastSaveAt);
+    dm.send({
+      type: 'DM_CREATE_LANGUAGE',
+      language: {
+        name: longName,
+        category: 'feria',
+        icon: '❖',
+        color: '#c89d54',
+        scriptStyle: 'ancient',
+        dspPreset: { pitchRatio: 0.85, filterFreq: 950, filterType: 'bandpass' }
+      },
+      knownByCharacterIds: ['liora']
+    });
+
+    const saved = await dm.waitFor('LANGUAGE_SAVED');
+    assert.equal(saved.action, 'created');
+    assert.ok(saved.languageId.length <= 64, 'generated language id must satisfy ID_RE <= 64');
+    const dmSync = await dm.waitFor('STATE_SYNC');
+    const createdLang = dmSync.languages.find((l) => l.id === saved.languageId);
+    assert.ok(createdLang && createdLang.name === longName);
+
+    const lioraSync = await liora.waitFor('STATE_SYNC');
+    assert.ok(lioraSync.languages.some((l) => l.id === saved.languageId), 'Liora can speak the assigned language');
+    const amenSync = await amenemhet.waitFor('STATE_SYNC');
+    assert.ok(!amenSync.languages.some((l) => l.id === saved.languageId), 'Amenemhet cannot speak unassigned language');
+
+    await waitForFlush(port, beforeSave);
+    dm.ws.close();
+    liora.ws.close();
+    amenemhet.ws.close();
+
+    // Full server restart: verify the new language and Liora's fluency survived via Upstash.
+    await stopServer(server);
+    server = await startServer(env);
+
+    const dm2 = await connectClient(port);
+    const liora2 = await connectClient(port);
+    dm2.send({ type: 'JOIN', role: 'dm', pin: PIN });
+    liora2.send({ type: 'JOIN', role: 'player', characterId: 'liora' });
+    const dm2Join = await dm2.waitFor('JOIN_SUCCESS');
+    const liora2Join = await liora2.waitFor('JOIN_SUCCESS');
+    assert.ok(dm2Join.languages.some((l) => l.id === saved.languageId && l.name === longName));
+    assert.ok(liora2Join.languages.some((l) => l.id === saved.languageId));
+
+    // Switch Liora onto the new language, then delete it and verify clean reset to common.
+    liora2.clear();
+    liora2.send({ type: 'ACTIVE_LANGUAGE_CHANGE', languageId: saved.languageId });
+    const activeUpdate = await liora2.waitFor('SELF_LANGUAGE_UPDATED');
+    assert.equal(activeUpdate.languageId, saved.languageId);
+
+    liora2.clear();
+    dm2.clear();
+    dm2.send({ type: 'DM_DELETE_LANGUAGE', languageId: saved.languageId });
+    const deletedAck = await dm2.waitFor('LANGUAGE_SAVED');
+    assert.equal(deletedAck.action, 'deleted');
+    const resetMsg = await liora2.waitFor('SELF_LANGUAGE_UPDATED');
+    assert.equal(resetMsg.languageId, 'common', 'active speaker must cleanly reset to common on delete');
+    const finalSync = await liora2.waitFor('STATE_SYNC');
+    assert.ok(!finalSync.languages.some((l) => l.id === saved.languageId));
+
+    dm2.ws.close();
+    liora2.ws.close();
+  });
+

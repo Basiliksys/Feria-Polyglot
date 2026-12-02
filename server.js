@@ -5,9 +5,13 @@ const crypto = require('crypto');
 const { WebSocketServer, WebSocket } = require('ws');
 const {
   SCRIPT_ALPHABETS,
+  MAX_LANGUAGES,
   MAX_MESSAGES,
   clampNum,
   sanitizeGlyph,
+  safeColor,
+  safeId,
+  normalizeDspPreset,
   normalizeState,
   CampaignStore
 } = require('./state-store');
@@ -99,6 +103,24 @@ function getLanguageById(languageId) {
 function getCharacterById(characterId) {
   rebuildIndexes();
   return characterIndex.get(characterId) || null;
+}
+
+function generateUniqueLanguageId(name) {
+  const slug = String(name || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9а-яіїєґ]+/gi, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 40);
+  const base = slug || 'lang';
+  for (let attempt = 0; attempt < 16; attempt++) {
+    const suffix = crypto.randomBytes(3).toString('hex');
+    const candidate = `${base}_${suffix}`;
+    if (safeId(candidate) && !getLanguageById(candidate) &&
+        candidate !== 'common' && candidate !== 'unknown' && candidate !== 'whisper') {
+      return candidate;
+    }
+  }
+  return `lang_${crypto.randomBytes(6).toString('hex')}`;
 }
 
 function deterministicHash(str) {
@@ -1440,49 +1462,53 @@ function handleMessage(client, data) {
       const name = String(payload.name || '').trim();
       if (!name) return;
 
-      const sanitizedPreset = {
-        grainSizeMs: clampNum(payload.dspPreset?.grainSizeMs, 80, 260, 145),
-        pitchRatio: clampNum(payload.dspPreset?.pitchRatio, 0.55, 1.65, 1.0),
-        formantShiftHz: clampNum(payload.dspPreset?.formantShiftHz, -600, 600, 0),
-        subOctaveMix: clampNum(payload.dspPreset?.subOctaveMix, 0, 0.8, 0),
-        ringModHz: clampNum(payload.dspPreset?.ringModHz, 0, 250, 0),
-        ringModMix: clampNum(payload.dspPreset?.ringModMix, 0, 0.6, 0),
-        reverbMix: clampNum(payload.dspPreset?.reverbMix, 0, 0.85, 0.3),
-        chorusMix: clampNum(payload.dspPreset?.chorusMix, 0, 0.85, 0.2),
-        filterType: ['allpass', 'lowpass', 'highpass', 'bandpass', 'lowshelf', 'highshelf'].includes(payload.dspPreset?.filterType)
-          ? payload.dspPreset.filterType
-          : 'bandpass',
-        filterFreq: clampNum(payload.dspPreset?.filterFreq, 120, 6000, 1200),
-        atmosphereMix: clampNum(payload.dspPreset?.atmosphereMix, 0, 0.45, 0.2)
-      };
-
+      const sanitizedPreset = normalizeDspPreset(payload.dspPreset);
       const existing = payload.id ? getLanguageById(payload.id) : null;
+      let targetLang = existing;
+
       if (existing) {
         existing.name = name;
         existing.category = ['standard', 'exotic', 'feria'].includes(payload.category) ? payload.category : existing.category;
-        existing.color = payload.color || existing.color;
+        existing.color = safeColor(payload.color, existing.color);
         existing.icon = sanitizeGlyph(payload.icon, existing.id, existing.icon || '✦');
         existing.scriptStyle = Object.prototype.hasOwnProperty.call(SCRIPT_ALPHABETS, payload.scriptStyle)
           ? payload.scriptStyle
           : existing.scriptStyle;
         existing.dspPreset = sanitizedPreset;
       } else {
-        const slug = name
-          .toLowerCase()
-          .replace(/[^a-z0-9а-яіїєґ]+/gi, '_')
-          .replace(/^_+|_+$/g, '');
-        const newId = `${slug || 'lang'}_${Date.now().toString(36).slice(-4)}`;
-        state.languages.push({
+        if (state.languages.length >= MAX_LANGUAGES) {
+          sendJson(client.ws, {
+            type: 'ERROR',
+            error: `Досягнуто ліміт мов у кампанії (${MAX_LANGUAGES}).`
+          });
+          return;
+        }
+        const newId = generateUniqueLanguageId(name);
+        targetLang = {
           id: newId,
           name,
           category: ['standard', 'exotic', 'feria'].includes(payload.category) ? payload.category : 'feria',
-          color: payload.color || '#c084fc',
+          color: safeColor(payload.color, '#c084fc'),
           icon: sanitizeGlyph(payload.icon, newId, '✦'),
           scriptStyle: Object.prototype.hasOwnProperty.call(SCRIPT_ALPHABETS, payload.scriptStyle)
             ? payload.scriptStyle
             : 'ancient',
           dspPreset: sanitizedPreset
-        });
+        };
+        state.languages.push(targetLang);
+      }
+
+      if (Array.isArray(data.knownByCharacterIds) && targetLang.id !== 'common') {
+        const knownSet = new Set(data.knownByCharacterIds);
+        for (const char of state.characters) {
+          if (!Array.isArray(char.languages)) char.languages = ['common'];
+          const hasLang = char.languages.includes(targetLang.id);
+          if (knownSet.has(char.id) && !hasLang) {
+            char.languages.push(targetLang.id);
+          } else if (!knownSet.has(char.id) && hasLang) {
+            char.languages = char.languages.filter((id) => id !== targetLang.id);
+          }
+        }
       }
 
       saveState();
@@ -1490,6 +1516,13 @@ function handleMessage(client, data) {
       for (const peer of clients.values()) {
         if (peer.joined) broadcastPeerLanguageUpdate(peer);
       }
+      sendJson(client.ws, {
+        type: 'LANGUAGE_SAVED',
+        action: existing ? 'updated' : 'created',
+        languageId: targetLang.id,
+        languageName: targetLang.name,
+        storageMode: store.status().storageMode
+      });
       break;
     }
 
@@ -1497,6 +1530,7 @@ function handleMessage(client, data) {
       if (!client.joined || client.role !== 'dm') return;
       const langId = data.languageId;
       if (!langId || langId === 'common') return;
+      const deletedName = getLanguageById(langId)?.name || langId;
       state.languages = state.languages.filter((l) => l.id !== langId);
       state.characters.forEach((c) => {
         if (Array.isArray(c.languages)) {
@@ -1504,8 +1538,22 @@ function handleMessage(client, data) {
         }
         if (c.forcedLanguage === langId) c.forcedLanguage = null;
       });
+      for (const peer of clients.values()) {
+        if (peer.joined && peer.activeLanguageId === langId) {
+          peer.activeLanguageId = 'common';
+          sendJson(peer.ws, { type: 'SELF_LANGUAGE_UPDATED', languageId: 'common' });
+          broadcastPeerLanguageUpdate(peer);
+        }
+      }
       saveState();
       broadcastStateSync({ includeMessages: false });
+      sendJson(client.ws, {
+        type: 'LANGUAGE_SAVED',
+        action: 'deleted',
+        languageId: langId,
+        languageName: deletedName,
+        storageMode: store.status().storageMode
+      });
       break;
     }
 

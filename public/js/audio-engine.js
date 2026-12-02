@@ -265,56 +265,68 @@ class PolyglotAudioEngine {
     const now = this.ctx.currentTime;
     const tau = 0.035;
     const p = preset || this.demoGibberishPreset;
+    const num = (v, fb) => {
+      const n = Number(v);
+      return Number.isFinite(n) ? n : fb;
+    };
+    const setParam = (param, val) => {
+      try { param?.setTargetAtTime(val, now, tau); } catch {}
+    };
+
     bus.mode = mode;
     bus.preset = p;
 
     const params = bus.scrambler.parameters;
-    params.get('noiseGateThreshold').setTargetAtTime(this.noiseGateThreshold, now, tau);
+    setParam(params.get('noiseGateThreshold'), this.noiseGateThreshold);
 
     if (mode === 'CLEAN') {
-      bus.dryGain.gain.setTargetAtTime(1.0, now, tau);
-      bus.processedGain.gain.setTargetAtTime(0.0, now, tau);
-      bus.chorusWetGain.gain.setTargetAtTime(0.0, now, tau);
-      bus.reverbWetGain.gain.setTargetAtTime(0.0, now, tau);
-      params.get('scrambleAmount').setTargetAtTime(0.0, now, tau);
-      params.get('subOctaveMix').setTargetAtTime(0.0, now, tau);
-      params.get('ringModMix').setTargetAtTime(0.0, now, tau);
+      setParam(bus.dryGain.gain, 1.0);
+      setParam(bus.processedGain.gain, 0.0);
+      setParam(bus.chorusWetGain.gain, 0.0);
+      setParam(bus.reverbWetGain.gain, 0.0);
+      setParam(params.get('scrambleAmount'), 0.0);
+      setParam(params.get('subOctaveMix'), 0.0);
+      setParam(params.get('ringModMix'), 0.0);
       return;
     }
 
     if (mode === 'ATMOSPHERIC') {
-      bus.dryGain.gain.setTargetAtTime(1.0, now, tau);
-      bus.processedGain.gain.setTargetAtTime(0.0, now, tau);
-      params.get('scrambleAmount').setTargetAtTime(0.0, now, tau);
-      params.get('grainSizeMs').setTargetAtTime(p.grainSizeMs || 145, now, tau);
-      params.get('pitchRatio').setTargetAtTime(1.0, now, tau);
-      params.get('subOctaveMix').setTargetAtTime((p.subOctaveMix || 0) >= 0.3 ? 0.12 : 0.0, now, tau);
-      params.get('ringModHz').setTargetAtTime(p.ringModHz || 0, now, tau);
-      params.get('ringModMix').setTargetAtTime(0.0, now, tau);
-      bus.filter.type = p.filterType === 'bandpass' ? 'peaking' : (p.filterType || 'allpass');
-      bus.filter.frequency.setTargetAtTime(Math.max(120, Math.min(8000, p.filterFreq || 1200)), now, tau);
-      bus.filter.gain.setTargetAtTime(3.0, now, tau);
-      bus.chorusWetGain.gain.setTargetAtTime(Math.min(0.08, (p.chorusMix || 0) * 0.18), now, tau);
-      bus.reverbWetGain.gain.setTargetAtTime(Math.min(0.14, (p.reverbMix || 0) * 0.25), now, tau);
+      setParam(bus.dryGain.gain, 1.0);
+      setParam(bus.processedGain.gain, 0.0);
+      setParam(params.get('scrambleAmount'), 0.0);
+      setParam(params.get('grainSizeMs'), num(p.grainSizeMs, 145));
+      setParam(params.get('pitchRatio'), 1.0);
+      setParam(params.get('subOctaveMix'), num(p.subOctaveMix, 0) >= 0.3 ? 0.12 : 0.0);
+      setParam(params.get('ringModHz'), num(p.ringModHz, 0));
+      setParam(params.get('ringModMix'), 0.0);
+      try {
+        bus.filter.type = p.filterType === 'bandpass' ? 'peaking' : (p.filterType || 'allpass');
+      } catch {}
+      setParam(bus.filter.frequency, Math.max(120, Math.min(8000, num(p.filterFreq, 1200))));
+      setParam(bus.filter.gain, 3.0);
+      setParam(bus.chorusWetGain.gain, Math.min(0.08, num(p.chorusMix, 0) * 0.18));
+      setParam(bus.reverbWetGain.gain, Math.min(0.14, num(p.reverbMix, 0) * 0.25));
       return;
     }
 
     // GIBBERISH mode: 0% dry, 100% vocoder-resynthesized fantasy speech.
-    bus.dryGain.gain.setTargetAtTime(0.0, now, tau);
-    bus.processedGain.gain.setTargetAtTime(1.15, now, tau);
-    params.get('scrambleAmount').setTargetAtTime(1.0, now, tau);
-    params.get('grainSizeMs').setTargetAtTime(p.grainSizeMs || 145, now, tau);
-    params.get('pitchRatio').setTargetAtTime(p.pitchRatio || 1.0, now, tau);
-    params.get('subOctaveMix').setTargetAtTime(p.subOctaveMix || 0, now, tau);
-    params.get('ringModHz').setTargetAtTime(p.ringModHz || 0, now, tau);
-    params.get('ringModMix').setTargetAtTime(p.ringModMix || 0, now, tau);
-    const shiftedFreq = Math.max(140, Math.min(7200, (p.filterFreq || 1200) + (p.formantShiftHz || 0)));
-    bus.filter.type = p.filterType || 'bandpass';
-    bus.filter.frequency.setTargetAtTime(shiftedFreq, now, tau);
-    bus.filter.Q.setTargetAtTime(p.filterType === 'bandpass' ? 1.15 : 0.9, now, tau);
-    bus.filter.gain.setTargetAtTime(6.0, now, tau);
-    bus.chorusWetGain.gain.setTargetAtTime(p.chorusMix || 0, now, tau);
-    bus.reverbWetGain.gain.setTargetAtTime((p.reverbMix || 0) * 0.85, now, tau);
+    setParam(bus.dryGain.gain, 0.0);
+    setParam(bus.processedGain.gain, 1.15);
+    setParam(params.get('scrambleAmount'), 1.0);
+    setParam(params.get('grainSizeMs'), num(p.grainSizeMs, 145));
+    setParam(params.get('pitchRatio'), Math.max(0.55, Math.min(1.65, num(p.pitchRatio, 1.0))));
+    setParam(params.get('subOctaveMix'), Math.max(0, Math.min(0.8, num(p.subOctaveMix, 0))));
+    setParam(params.get('ringModHz'), Math.max(0, Math.min(250, num(p.ringModHz, 0))));
+    setParam(params.get('ringModMix'), Math.max(0, Math.min(0.6, num(p.ringModMix, 0))));
+    const shiftedFreq = Math.max(140, Math.min(7200, num(p.filterFreq, 1200) + num(p.formantShiftHz, 0)));
+    try {
+      bus.filter.type = p.filterType || 'bandpass';
+    } catch {}
+    setParam(bus.filter.frequency, shiftedFreq);
+    setParam(bus.filter.Q, p.filterType === 'bandpass' ? 1.15 : 0.9);
+    setParam(bus.filter.gain, 6.0);
+    setParam(bus.chorusWetGain.gain, Math.max(0, Math.min(0.85, num(p.chorusMix, 0))));
+    setParam(bus.reverbWetGain.gain, Math.max(0, Math.min(0.85, num(p.reverbMix, 0))) * 0.85);
   }
 
   destroyDspBus(bus) {
@@ -334,7 +346,7 @@ class PolyglotAudioEngine {
    * shared by every peer with the same mode/preset. Per-peer volume and mute are
    * applied on `sendGain` before the signal is summed into the bus.
    */
-  createProcessingChain(stream, initialMode = 'CLEAN', initialPreset = null) {
+  createProcessingChain(stream, initialMode = 'CLEAN', initialPreset = null, options = {}) {
     const ctx = this.ctx;
     const inputNode = ctx.createGain();
     inputNode.gain.value = 1.0;
@@ -371,6 +383,7 @@ class PolyglotAudioEngine {
       audioEl: null,
       mode: initialMode,
       preset: initialPreset,
+      dedicatedBus: !!options.dedicatedBus,
       busKey: null,
       bus: null,
       userVolume: 1.0,
@@ -396,12 +409,25 @@ class PolyglotAudioEngine {
    * Moves a peer chain onto the shared bus for the requested mode/preset. DSP
    * parameters are owned by the bus (set once when it is created), so switching
    * a peer only rewires one gain node instead of rebuilding the whole chain.
+   * Dedicated self-monitor chains update their bus parameters in place so
+   * dragging builder sliders never leaks AudioWorklet/Convolver nodes.
    */
   applyChainState(chain, mode, preset) {
     if (!chain || !this.ctx) return;
     const effectivePreset = preset || this.demoGibberishPreset;
     chain.mode = mode;
     chain.preset = effectivePreset;
+
+    if (chain.dedicatedBus) {
+      if (!chain.bus) {
+        chain.bus = this.createDspBus(mode, effectivePreset);
+        try { chain.sendGain.connect(chain.bus.inputNode); } catch {}
+      } else {
+        this.applyBusState(chain.bus, mode, effectivePreset);
+      }
+      this.syncChainOutputGain(chain);
+      return;
+    }
 
     const key = DspBusRegistry.keyFor(mode, effectivePreset);
     if (key !== chain.busKey) {
@@ -415,7 +441,15 @@ class PolyglotAudioEngine {
   }
 
   releaseChainBus(chain) {
-    if (!chain || !chain.busKey) return;
+    if (!chain) return;
+    if (chain.dedicatedBus && chain.bus) {
+      try { chain.sendGain.disconnect(chain.bus.inputNode); } catch {}
+      chain.bus.destroy();
+      chain.bus = null;
+      chain.busKey = null;
+      return;
+    }
+    if (!chain.busKey) return;
     try { chain.sendGain.disconnect(chain.bus.inputNode); } catch {}
     this.buses.release(chain.busKey);
     chain.bus = null;
@@ -910,7 +944,7 @@ class PolyglotAudioEngine {
     const monitoredStream = this.gatedLocalStream || this.rawLocalStream;
     const mode = this.resolveSelfMonitorMode();
     const preset = this.resolveSelfMonitorPreset();
-    this.selfMonitorChain = this.createProcessingChain(monitoredStream, mode, preset);
+    this.selfMonitorChain = this.createProcessingChain(monitoredStream, mode, preset, { dedicatedBus: true });
   }
 
   setSelfMonitorMode(mode) {

@@ -480,6 +480,15 @@
         showToast('Кампанію та хроніку відновлено з резервної копії.');
         break;
 
+      case 'LANGUAGE_SAVED': {
+        const verb = msg.action === 'deleted'
+          ? 'видалено'
+          : (msg.action === 'updated' ? 'оновлено та збережено' : 'створено та збережено');
+        const note = msg.storageMode === 'local' ? ' (локальний кеш)' : '';
+        showToast(`Мову «${msg.languageName}» ${verb}${note}.`);
+        break;
+      }
+
       case 'SELF_WHISPER_UPDATED':
         if (msg.targetClientId || msg.targetCharacterId) {
           state.whisperTarget = {
@@ -1813,6 +1822,26 @@
     $(id).addEventListener('input', syncBuilderLabels);
   });
 
+  function renderBuilderKnownChars(langId) {
+    const section = $('lbKnownCharsSection');
+    const wrap = $('lbKnownCharsWrap');
+    wrap.innerHTML = '';
+
+    if (langId === 'common' || state.characters.length === 0) {
+      section.classList.add('hidden');
+      return;
+    }
+    section.classList.remove('hidden');
+
+    state.characters.forEach((char) => {
+      const known = langId ? (char.languages || []).includes(langId) : false;
+      const label = document.createElement('label');
+      label.className = 'lb-known-chip';
+      label.innerHTML = `<input type="checkbox" value="${escapeHtml(char.id)}" ${known ? 'checked' : ''} /><span>${escapeHtml(char.icon || '❖')} ${escapeHtml(char.name)}</span>`;
+      wrap.appendChild(label);
+    });
+  }
+
   function openLangBuilder(lang = null) {
     $('langBuilderModal').classList.remove('hidden');
     if (lang) {
@@ -1835,7 +1864,7 @@
       $('lbChorus').value = p.chorusMix ?? 0.2;
       $('lbFilterType').value = p.filterType || 'bandpass';
       $('lbFilterFreq').value = p.filterFreq ?? 1200;
-      $('lbDeleteBtn').classList.remove('hidden');
+      $('lbDeleteBtn').classList.toggle('hidden', lang.id === 'common');
     } else {
       $('langBuilderHeading').textContent = 'Конструктор мови чи шифру Ферії';
       $('lbId').value = '';
@@ -1856,6 +1885,7 @@
       $('lbFilterFreq').value = 1100;
       $('lbDeleteBtn').classList.add('hidden');
     }
+    renderBuilderKnownChars(lang ? lang.id : null);
     syncBuilderLabels();
   }
 
@@ -1863,18 +1893,20 @@
     const previous = state.builderPreviewPrevious;
     state.isBuilderPreviewing = false;
     $('lbTestVoiceBtn').classList.remove('btn-active');
-    if (previous) {
-      audioEngine.setSelfMonitorMode(previous.mode);
-      await audioEngine.enableSelfMonitor(previous.enabled);
-      $('selfMonitorMode').value = previous.mode;
-      $('selfMonitorBtn').classList.toggle('btn-active', previous.enabled);
-      $('selfMonitorMode').classList.toggle('hidden', !previous.enabled);
-      state.builderPreviewPrevious = null;
-    } else {
-      await audioEngine.enableSelfMonitor(false);
-      $('selfMonitorBtn').classList.remove('btn-active');
-      $('selfMonitorMode').classList.add('hidden');
-    }
+    try {
+      if (previous) {
+        audioEngine.setSelfMonitorMode(previous.mode);
+        await audioEngine.enableSelfMonitor(previous.enabled);
+        $('selfMonitorMode').value = previous.mode;
+        $('selfMonitorBtn').classList.toggle('btn-active', previous.enabled);
+        $('selfMonitorMode').classList.toggle('hidden', !previous.enabled);
+        state.builderPreviewPrevious = null;
+      } else {
+        await audioEngine.enableSelfMonitor(false);
+        $('selfMonitorBtn').classList.remove('btn-active');
+        $('selfMonitorMode').classList.add('hidden');
+      }
+    } catch {}
     audioEngine.updateSelfLanguagePreset(getLanguage(state.activeLanguageId));
   }
 
@@ -1884,8 +1916,8 @@
   }
 
   $('openLangBuilderBtn').addEventListener('click', () => openLangBuilder(null));
-  $('closeLangBuilder').addEventListener('click', closeLangBuilder);
-  $('lbCancelBtn').addEventListener('click', closeLangBuilder);
+  $('closeLangBuilder').addEventListener('click', () => closeLangBuilder().catch(() => {}));
+  $('lbCancelBtn').addEventListener('click', () => closeLangBuilder().catch(() => {}));
 
   $('lbTestVoiceBtn').addEventListener('click', async () => {
     state.isBuilderPreviewing = !state.isBuilderPreviewing;
@@ -1911,18 +1943,34 @@
 
   $('lbDeleteBtn').addEventListener('click', () => {
     const id = $('lbId').value;
-    if (id && confirm('Видалити цю мову з кампанії?')) {
+    if (id && id !== 'common' && confirm('Видалити цю мову з кампанії?')) {
+      if (!state.ws || state.ws.readyState !== WebSocket.OPEN) {
+        showToast('Немає зв’язку з сервером — спробуйте за секунду.');
+        return;
+      }
       wsSend({ type: 'DM_DELETE_LANGUAGE', languageId: id });
-      closeLangBuilder();
+      closeLangBuilder().catch(() => {});
     }
   });
 
   $('langBuilderForm').addEventListener('submit', (e) => {
     e.preventDefault();
     const id = $('lbId').value.trim();
+    const name = $('lbName').value.trim();
+    if (!name || name.length > 80) {
+      showToast('Назва мови має містити від 1 до 80 символів.');
+      return;
+    }
+    if (!state.ws || state.ws.readyState !== WebSocket.OPEN) {
+      showToast('Немає зв’язку з сервером — спробуйте за секунду.');
+      return;
+    }
+    const knownByCharacterIds = [...$('lbKnownCharsWrap').querySelectorAll('input[type="checkbox"]:checked')]
+      .map((cb) => cb.value)
+      .filter(Boolean);
     const payload = {
       id: id || undefined,
-      name: $('lbName').value.trim(),
+      name,
       category: $('lbCategory').value,
       icon: sanitizeGlyph($('lbIcon').value.trim(), id, '✦'),
       color: $('lbColor').value,
@@ -1931,9 +1979,10 @@
     };
     wsSend({
       type: id ? 'DM_UPDATE_LANGUAGE' : 'DM_CREATE_LANGUAGE',
-      language: payload
+      language: payload,
+      knownByCharacterIds
     });
-    closeLangBuilder();
+    closeLangBuilder().catch(() => {});
   });
 
   // -------------------- RUNIC CHAT & HANDOUTS --------------------

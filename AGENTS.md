@@ -96,8 +96,12 @@
    Під час білду на Render встановлені `NODE_ENV=production` та `CF_TURN_*`. Тому `localEnv()` у `test/security-hardening.test.js` явно виставляє `NODE_ENV: 'test'` і скидає `CF_TURN_*` в `''` (інакше тести локального лобі й дефолтного OpenRelay падають).
 9. **Пов’язані перевірки тестів при зміні конфігу.**
    `test/deployment-config.test.js` перевіряє структуру `render.yaml` (зокрема `branch: render-hardening`), наявність ключових слів у `README.md` та `<script>`-теги в `public/index.html`. Змінюючи їх — оновлюйте тест.
-10. **Windows Git push обмеження для агентів.**
-    У неінтерактивній оболонці агента `git push` зависає або падає через Git Credential Manager. Агент робить `git commit` локально, а користувач виконує `git push origin main` зі свого термінала.
+10. **Живе створення/редагування/видалення мов (`DM_CREATE_LANGUAGE` / `DM_UPDATE_LANGUAGE` / `DM_DELETE_LANGUAGE`).**
+    - `selfMonitorChain` використовує `dedicatedBus: true` і оновлюється **in-place** через `applyBusState()`, щоб рух повзунків у Конструкторі мов не спамив нові `AudioWorkletNode` і `ConvolverNode`.
+    - `generateUniqueLanguageId()` у `server.js` обрізає slug до 40 символів, гарантуючи `id.length <= 64` (інакше `normalizeState` на рестарті викине мову), перевіряє `MAX_LANGUAGES (100)` і відповідає подією `LANGUAGE_SAVED`.
+    - `DM_DELETE_LANGUAGE` скидає `activeLanguageId` на `'common'` усім активним клієнтам (включно з ГМ) і шле `SELF_LANGUAGE_UPDATED`.
+11. **Windows Git push обмеження для агентів.**
+    У неінтерактивній оболонці агента `git push` зависає або падає через Git Credential Manager. Агент робить `git commit` локально, а користувач виконує `git push origin main` зі свого термінала (якщо не налаштовано `gh` credential helper).
 
 ---
 
@@ -132,7 +136,7 @@ $env:NODE_ENV='production'; npm test
 npm start
 ```
 
-Очікуваний результат після змін: **усі 83/83 тестів** у `npm test` мають проходити (`fail 0`).
+Очікуваний результат після змін: **усі 85/85 тестів** у `npm test` мають проходити (`fail 0`).
 
 ---
 
