@@ -1,0 +1,109 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 320" width="1200" height="320" role="img" aria-label="Feria Polyglot — Real-Time D&amp;D Voice Scrambler, Runic Chronicle &amp; Language Engine">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0b0a12" />
+      <stop offset="55%" stop-color="#12101d" />
+      <stop offset="100%" stop-color="#171424" />
+    </linearGradient>
+    <radialGradient id="arcaneGlow" cx="76%" cy="35%" r="48%">
+      <stop offset="0%" stop-color="#8b5cf6" stop-opacity="0.22" />
+      <stop offset="60%" stop-color="#8b5cf6" stop-opacity="0.05" />
+      <stop offset="100%" stop-color="#8b5cf6" stop-opacity="0" />
+    </radialGradient>
+    <radialGradient id="brassGlow" cx="18%" cy="72%" r="42%">
+      <stop offset="0%" stop-color="#c89d54" stop-opacity="0.16" />
+      <stop offset="100%" stop-color="#c89d54" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="brassLine" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#c89d54" stop-opacity="0.15" />
+      <stop offset="50%" stop-color="#e3be79" stop-opacity="0.85" />
+      <stop offset="100%" stop-color="#c89d54" stop-opacity="0.15" />
+    </linearGradient>
+    <pattern id="subtleGrid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M 32 0 L 0 0 0 32" fill="none" stroke="#ffffff" stroke-opacity="0.03" stroke-width="1" />
+    </pattern>
+  </defs>
+
+  <!-- Base Dark Grimoire Background -->
+  <rect width="1200" height="320" rx="16" fill="url(#bgGrad)" />
+  <rect width="1200" height="320" rx="16" fill="url(#subtleGrid)" />
+  <rect width="1200" height="320" rx="16" fill="url(#arcaneGlow)" />
+  <rect width="1200" height="320" rx="16" fill="url(#brassGlow)" />
+
+  <!-- Outer & Inner Engraved Frame -->
+  <rect x="10" y="10" width="1180" height="300" rx="12" fill="none" stroke="#c89d54" stroke-opacity="0.32" stroke-width="1.2" />
+  <rect x="18" y="18" width="1164" height="284" rx="8" fill="none" stroke="#8b5cf6" stroke-opacity="0.18" stroke-width="1" />
+
+  <!-- Corner Runic Ornaments -->
+  <text x="32" y="42" fill="#c89d54" fill-opacity="0.55" font-family="Segoe UI, -apple-system, sans-serif" font-size="14" letter-spacing="4">◈ ᚠ ᚦ ᚨ ᚱ</text>
+  <text x="1168" y="294" text-anchor="end" fill="#c89d54" fill-opacity="0.45" font-family="Segoe UI, -apple-system, sans-serif" font-size="13" letter-spacing="4">Ψ Δ ᛏ ᛉ ✦</text>
+
+  <!-- Left Hero Content -->
+  <g transform="translate(56, 74)">
+    <!-- Emblem -->
+    <rect x="0" y="2" width="54" height="54" rx="12" fill="#1a1629" stroke="#c89d54" stroke-opacity="0.7" stroke-width="1.5" />
+    <circle cx="27" cy="29" r="17" fill="none" stroke="#8b5cf6" stroke-opacity="0.55" stroke-width="1.2" />
+    <text x="27" y="36" text-anchor="middle" fill="#e5c687" font-family="Georgia, serif" font-size="24" font-weight="bold">◈</text>
+
+    <!-- Title & Subtitle -->
+    <text x="72" y="34" fill="#f3ead8" font-family="Georgia, 'Times New Roman', serif" font-size="40" font-weight="700" letter-spacing="1.2">Feria Polyglot</text>
+    <text x="73" y="60" fill="#c89d54" font-family="Segoe UI, -apple-system, sans-serif" font-size="15.5" font-weight="600" letter-spacing="0.4">Real-Time D&amp;D Voice Scrambler, Runic Chronicle &amp; Language Engine</text>
+
+    <!-- Divider -->
+    <rect x="0" y="80" width="600" height="1.5" fill="url(#brassLine)" />
+
+    <!-- Description -->
+    <text x="0" y="108" fill="#cbd5e1" font-family="Segoe UI, -apple-system, sans-serif" font-size="14.5">Live AudioWorklet vocoder gibberish for unknown tongues, atmospheric timbre for fluent speakers,</text>
+    <text x="0" y="130" fill="#94a3b8" font-family="Segoe UI, -apple-system, sans-serif" font-size="14.5">telepathy whispers, and server-side runic ciphering — zero voice leaks.</text>
+
+    <!-- Feature Pills -->
+    <g transform="translate(0, 154)" font-family="Segoe UI, -apple-system, sans-serif" font-size="12" font-weight="600">
+      <rect x="0" y="0" width="148" height="28" rx="14" fill="#1b182a" stroke="#8b5cf6" stroke-opacity="0.6" />
+      <text x="74" y="18" text-anchor="middle" fill="#ddd6fe">WebRTC + Binary Relay</text>
+
+      <rect x="158" y="0" width="152" height="28" rx="14" fill="#1b182a" stroke="#c89d54" stroke-opacity="0.6" />
+      <text x="234" y="18" text-anchor="middle" fill="#f3d9a4">AudioWorklet Vocoder</text>
+
+      <rect x="320" y="0" width="136" height="28" rx="14" fill="#1b182a" stroke="#8b5cf6" stroke-opacity="0.6" />
+      <text x="388" y="18" text-anchor="middle" fill="#ddd6fe">Server-Side Runes</text>
+
+      <rect x="466" y="0" width="176" height="28" rx="14" fill="#1b182a" stroke="#c89d54" stroke-opacity="0.6" />
+      <text x="554" y="18" text-anchor="middle" fill="#f3d9a4">Upstash + Cloudflare TURN</text>
+    </g>
+  </g>
+
+  <!-- Right Decorative Live Routing Card -->
+  <g transform="translate(756, 52)">
+    <rect x="0" y="0" width="388" height="216" rx="12" fill="#0f0d19" fill-opacity="0.92" stroke="#c89d54" stroke-opacity="0.45" stroke-width="1.2" />
+    <rect x="1" y="1" width="386" height="36" rx="11" fill="#1a162a" />
+    <circle cx="20" cy="19" r="5" fill="#22c55e" />
+    <text x="34" y="23" fill="#e2e8f0" font-family="Consolas, monospace" font-size="12" font-weight="600">LIVE VOICE &amp; RUNIC PROJECTION</text>
+
+    <!-- Row 1: Common -->
+    <g transform="translate(18, 54)">
+      <rect x="0" y="0" width="352" height="42" rx="8" fill="#171426" stroke="#334155" stroke-width="1" />
+      <text x="14" y="26" fill="#e2e8f0" font-family="Segoe UI, sans-serif" font-size="13" font-weight="600">◈ Common</text>
+      <text x="150" y="26" fill="#64748b" font-family="Consolas, monospace" font-size="12">→</text>
+      <rect x="174" y="9" width="164" height="24" rx="6" fill="#14532d" fill-opacity="0.45" stroke="#22c55e" stroke-opacity="0.5" />
+      <text x="256" y="25" text-anchor="middle" fill="#86efac" font-family="Consolas, monospace" font-size="11.5">CLEAN (100% Dry)</text>
+    </g>
+
+    <!-- Row 2: Elvish -->
+    <g transform="translate(18, 106)">
+      <rect x="0" y="0" width="352" height="42" rx="8" fill="#171426" stroke="#334155" stroke-width="1" />
+      <text x="14" y="26" fill="#a7f3d0" font-family="Segoe UI, sans-serif" font-size="13" font-weight="600">❧ Elvish</text>
+      <text x="150" y="26" fill="#64748b" font-family="Consolas, monospace" font-size="12">→</text>
+      <rect x="174" y="9" width="164" height="24" rx="6" fill="#4c1d95" fill-opacity="0.45" stroke="#a78bfa" stroke-opacity="0.55" />
+      <text x="256" y="25" text-anchor="middle" fill="#ddd6fe" font-family="Consolas, monospace" font-size="11.5">ATMOSPHERIC Timbre</text>
+    </g>
+
+    <!-- Row 3: Infernal -->
+    <g transform="translate(18, 158)">
+      <rect x="0" y="0" width="352" height="42" rx="8" fill="#171426" stroke="#c89d54" stroke-opacity="0.35" stroke-width="1" />
+      <text x="14" y="26" fill="#fca5a5" font-family="Segoe UI, sans-serif" font-size="13" font-weight="600">Ψ Infernal</text>
+      <text x="150" y="26" fill="#64748b" font-family="Consolas, monospace" font-size="12">→</text>
+      <rect x="174" y="9" width="164" height="24" rx="6" fill="#7c2d12" fill-opacity="0.45" stroke="#f59e0b" stroke-opacity="0.6" />
+      <text x="256" y="25" text-anchor="middle" fill="#fde68a" font-family="Consolas, monospace" font-size="11.5">VOCODER + ΨΩΔ Runes</text>
+    </g>
+  </g>
+</svg>
