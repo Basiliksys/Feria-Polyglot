@@ -1,0 +1,1282 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Feria Polyglot — Live Voice &amp; Runic Chronicle for Tabletop D&amp;D</title>
+  <meta name="description" content="Real-time WebRTC voice scrambling, deterministic server-side runic ciphering, telepathy whispers, and Render + Upstash persistence for tabletop RPG campaigns." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500&family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #0e1015;
+      --surface: #161922;
+      --surface-recessed: #11131a;
+      --ink: #ebe3d5;
+      --ink-muted: #a1998a;
+      --brass: #c99a4b;
+      --brass-soft: rgba(201, 154, 75, 0.24);
+      --crimson: #9e3a3a;
+      --crimson-soft: rgba(158, 58, 58, 0.22);
+      --verdigris: #4d9e89;
+      --verdigris-soft: rgba(77, 158, 137, 0.2);
+      --hairline: rgba(235, 227, 213, 0.1);
+      --serif: 'Cormorant Garamond', Georgia, serif;
+      --sans: 'IBM Plex Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      --mono: 'JetBrains Mono', Consolas, monospace;
+      --measure: 64ch;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html {
+      scroll-behavior: smooth;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: var(--sans);
+      font-size: 16px;
+      line-height: 1.62;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background:
+        radial-gradient(ellipse 70% 45% at 18% 0%, rgba(201, 154, 75, 0.08), transparent 70%),
+        radial-gradient(ellipse 55% 40% at 88% 12%, rgba(77, 158, 137, 0.06), transparent 70%),
+        var(--bg);
+    }
+
+    a {
+      color: inherit;
+      text-decoration: none;
+    }
+
+    button, input, select {
+      font: inherit;
+      color: inherit;
+    }
+
+    :focus-visible {
+      outline: 2px solid var(--brass);
+      outline-offset: 3px;
+    }
+
+    .container {
+      width: min(1140px, calc(100% - 2.5rem));
+      margin: 0 auto;
+    }
+
+    /* Header */
+    .site-header {
+      border-bottom: 1px solid var(--hairline);
+      background: rgba(14, 16, 21, 0.88);
+      backdrop-filter: blur(8px);
+      position: sticky;
+      top: 0;
+      z-index: 20;
+    }
+
+    .header-inner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1.5rem;
+      min-height: 68px;
+    }
+
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.75rem;
+      font-family: var(--serif);
+      font-size: 1.45rem;
+      font-weight: 700;
+      letter-spacing: 0.01em;
+    }
+
+    .brand-seal {
+      width: 32px;
+      height: 32px;
+      display: grid;
+      place-items: center;
+      border-radius: 50%;
+      border: 1px solid var(--crimson);
+      background: rgba(158, 58, 58, 0.14);
+      color: var(--brass);
+      font-size: 1rem;
+    }
+
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 1.75rem;
+      font-size: 0.94rem;
+      color: var(--ink-muted);
+    }
+
+    .nav-links a:hover {
+      color: var(--ink);
+    }
+
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+    }
+
+    .lang-switch {
+      display: inline-flex;
+      border: 1px solid var(--hairline);
+      border-radius: 4px;
+      overflow: hidden;
+      background: var(--surface-recessed);
+    }
+
+    .lang-btn {
+      background: transparent;
+      border: 0;
+      padding: 0.35rem 0.65rem;
+      font-size: 0.84rem;
+      color: var(--ink-muted);
+      cursor: pointer;
+    }
+
+    .lang-btn[aria-pressed="true"] {
+      background: var(--surface);
+      color: var(--ink);
+      font-weight: 600;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0.45rem;
+      padding: 0.6rem 1.15rem;
+      border-radius: 4px;
+      font-size: 0.93rem;
+      font-weight: 500;
+      border: 1px solid transparent;
+      cursor: pointer;
+      transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+    }
+
+    .btn-brass {
+      background: var(--brass);
+      color: #12100d;
+      font-weight: 600;
+    }
+
+    .btn-brass:hover {
+      background: #d8aa5c;
+    }
+
+    .btn-ghost {
+      background: transparent;
+      border-color: var(--brass-soft);
+      color: var(--ink);
+    }
+
+    .btn-ghost:hover {
+      border-color: var(--brass);
+      background: rgba(201, 154, 75, 0.08);
+    }
+
+    .btn-quiet {
+      padding: 0.4rem 0.75rem;
+      font-size: 0.85rem;
+      background: var(--surface-recessed);
+      border-color: var(--hairline);
+      color: var(--ink);
+    }
+
+    .btn-quiet:hover {
+      border-color: var(--brass-soft);
+    }
+
+    /* Hero */
+    .hero {
+      padding: 4.25rem 0 3.75rem;
+      border-bottom: 1px solid var(--hairline);
+    }
+
+    .hero-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1.08fr);
+      gap: 3rem;
+      align-items: start;
+    }
+
+    .hero-copy h1 {
+      margin: 0 0 1.25rem;
+      font-family: var(--serif);
+      font-size: clamp(2.5rem, 4.4vw, 3.65rem);
+      font-weight: 700;
+      line-height: 1.06;
+      letter-spacing: -0.01em;
+      color: var(--ink);
+    }
+
+    .hero-lead {
+      margin: 0 0 1.75rem;
+      max-width: 52ch;
+      font-size: 1.08rem;
+      color: var(--ink-muted);
+    }
+
+    .hero-cta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.85rem;
+      margin-bottom: 2.25rem;
+    }
+
+    .hero-facts {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 1.25rem;
+      padding-top: 1.5rem;
+      border-top: 1px solid var(--hairline);
+    }
+
+    .fact-value {
+      font-family: var(--serif);
+      font-size: 1.55rem;
+      font-weight: 600;
+      color: var(--brass);
+      line-height: 1.15;
+    }
+
+    .fact-label {
+      margin-top: 0.25rem;
+      font-size: 0.84rem;
+      color: var(--ink-muted);
+    }
+
+    /* Interactive Codex Projection Desk (Single Centerpiece) */
+    .codex-desk {
+      background: var(--surface);
+      border: 1px solid var(--brass-soft);
+      border-radius: 6px;
+      padding: 1.5rem;
+      position: relative;
+    }
+
+    .codex-desk::before {
+      content: "";
+      position: absolute;
+      inset: 6px;
+      border: 1px solid rgba(201, 154, 75, 0.12);
+      border-radius: 3px;
+      pointer-events: none;
+    }
+
+    .desk-header {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 1rem;
+      padding-bottom: 0.9rem;
+      border-bottom: 1px solid var(--hairline);
+      margin-bottom: 1.15rem;
+    }
+
+    .desk-title {
+      font-family: var(--serif);
+      font-size: 1.45rem;
+      font-weight: 600;
+      margin: 0;
+    }
+
+    .desk-status {
+      font-family: var(--mono);
+      font-size: 0.78rem;
+      color: var(--verdigris);
+    }
+
+    .control-group {
+      margin-bottom: 1rem;
+    }
+
+    .control-label {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 0.86rem;
+      color: var(--ink-muted);
+      margin-bottom: 0.45rem;
+    }
+
+    .pill-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.45rem;
+    }
+
+    .choice-btn {
+      background: var(--surface-recessed);
+      border: 1px solid var(--hairline);
+      border-radius: 4px;
+      padding: 0.42rem 0.72rem;
+      font-size: 0.86rem;
+      color: var(--ink-muted);
+      cursor: pointer;
+      transition: border-color 120ms ease, color 120ms ease, background-color 120ms ease;
+    }
+
+    .choice-btn:hover {
+      border-color: var(--brass-soft);
+      color: var(--ink);
+    }
+
+    .choice-btn[aria-pressed="true"] {
+      background: rgba(201, 154, 75, 0.14);
+      border-color: var(--brass);
+      color: var(--ink);
+      font-weight: 500;
+    }
+
+    .spell-toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.5rem;
+      font-size: 0.85rem;
+      color: var(--ink);
+      cursor: pointer;
+      margin-top: 0.4rem;
+    }
+
+    .spell-toggle input {
+      accent-color: var(--brass);
+      width: 15px;
+      height: 15px;
+    }
+
+    .projection-ledger {
+      margin-top: 1.15rem;
+      background: var(--surface-recessed);
+      border: 1px solid var(--hairline);
+      border-radius: 4px;
+      padding: 1rem 1.1rem;
+    }
+
+    .projection-meta {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      margin-bottom: 0.65rem;
+      font-size: 0.84rem;
+    }
+
+    .lang-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+      font-weight: 600;
+    }
+
+    .voice-badge {
+      font-family: var(--mono);
+      font-size: 0.76rem;
+      padding: 0.2rem 0.5rem;
+      border-radius: 3px;
+      border: 1px solid transparent;
+    }
+
+    .voice-badge.clean {
+      color: #93dbc7;
+      border-color: rgba(77, 158, 137, 0.45);
+      background: rgba(77, 158, 137, 0.12);
+    }
+
+    .voice-badge.atmospheric {
+      color: #e6c88a;
+      border-color: rgba(201, 154, 75, 0.45);
+      background: rgba(201, 154, 75, 0.12);
+    }
+
+    .voice-badge.gibberish {
+      color: #ebb0b0;
+      border-color: rgba(158, 58, 58, 0.55);
+      background: rgba(158, 58, 58, 0.16);
+    }
+
+    .chronicle-text {
+      font-family: var(--serif);
+      font-size: 1.32rem;
+      line-height: 1.45;
+      color: var(--ink);
+      min-height: 3.8rem;
+      margin: 0;
+      word-break: break-word;
+    }
+
+    .chronicle-text.obscured {
+      letter-spacing: 0.04em;
+      color: #d6c8b4;
+    }
+
+    .desk-footer {
+      margin-top: 0.95rem;
+      padding-top: 0.85rem;
+      border-top: 1px solid var(--hairline);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+    }
+
+    .reveal-controls {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+      font-size: 0.82rem;
+      color: var(--ink-muted);
+    }
+
+    .reveal-btn {
+      background: transparent;
+      border: 1px solid var(--hairline);
+      border-radius: 3px;
+      padding: 0.2rem 0.5rem;
+      font-family: var(--mono);
+      font-size: 0.78rem;
+      color: var(--ink-muted);
+      cursor: pointer;
+    }
+
+    .reveal-btn[aria-pressed="true"] {
+      border-color: var(--brass);
+      color: var(--brass);
+      background: rgba(201, 154, 75, 0.1);
+    }
+
+    /* Editorial Sections */
+    .section {
+      padding: 4rem 0;
+      border-bottom: 1px solid var(--hairline);
+    }
+
+    .section-head {
+      max-width: var(--measure);
+      margin-bottom: 2.25rem;
+    }
+
+    .section-head h2 {
+      margin: 0 0 0.65rem;
+      font-family: var(--serif);
+      font-size: clamp(1.85rem, 3vw, 2.45rem);
+      font-weight: 600;
+      line-height: 1.15;
+    }
+
+    .section-head p {
+      margin: 0;
+      color: var(--ink-muted);
+    }
+
+    /* Projection Table */
+    .ledger-table {
+      width: 100%;
+      border-collapse: collapse;
+      border-top: 1px solid var(--brass-soft);
+      border-bottom: 1px solid var(--brass-soft);
+      font-size: 0.95rem;
+    }
+
+    .ledger-table th,
+    .ledger-table td {
+      text-align: left;
+      padding: 1rem 1rem;
+      border-bottom: 1px solid var(--hairline);
+      vertical-align: top;
+    }
+
+    .ledger-table th {
+      font-family: var(--serif);
+      font-size: 1.12rem;
+      font-weight: 600;
+      color: var(--brass);
+      background: var(--surface-recessed);
+    }
+
+    .ledger-table tr:last-child td {
+      border-bottom: 0;
+    }
+
+    /* Ruled 2x2 Architecture Grid (No rounded SaaS cards) */
+    .ruled-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      border-top: 1px solid var(--hairline);
+      border-left: 1px solid var(--hairline);
+    }
+
+    .ruled-cell {
+      padding: 1.75rem 1.75rem;
+      border-right: 1px solid var(--hairline);
+      border-bottom: 1px solid var(--hairline);
+      background: rgba(22, 25, 34, 0.45);
+    }
+
+    .ruled-cell h3 {
+      margin: 0 0 0.55rem;
+      font-family: var(--serif);
+      font-size: 1.38rem;
+      font-weight: 600;
+      color: var(--ink);
+    }
+
+    .ruled-cell p {
+      margin: 0;
+      max-width: 54ch;
+      color: var(--ink-muted);
+      font-size: 0.95rem;
+    }
+
+    .ruled-meta {
+      margin-top: 0.85rem;
+      font-family: var(--mono);
+      font-size: 0.78rem;
+      color: var(--brass);
+    }
+
+    /* Setup / Deploy Tabs */
+    .setup-panel {
+      background: var(--surface);
+      border: 1px solid var(--hairline);
+      border-radius: 6px;
+      overflow: hidden;
+    }
+
+    .tab-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid var(--hairline);
+      background: var(--surface-recessed);
+      padding: 0 1rem;
+    }
+
+    .tab-list {
+      display: flex;
+      gap: 0.25rem;
+    }
+
+    .tab-btn {
+      background: transparent;
+      border: 0;
+      border-bottom: 2px solid transparent;
+      padding: 0.85rem 1rem;
+      font-size: 0.92rem;
+      color: var(--ink-muted);
+      cursor: pointer;
+    }
+
+    .tab-btn[aria-selected="true"] {
+      color: var(--ink);
+      border-bottom-color: var(--brass);
+      font-weight: 500;
+    }
+
+    .tab-body {
+      padding: 1.5rem;
+    }
+
+    .code-box {
+      background: #0b0c10;
+      border: 1px solid var(--hairline);
+      border-radius: 4px;
+      padding: 1rem 1.15rem;
+      font-family: var(--mono);
+      font-size: 0.86rem;
+      line-height: 1.65;
+      overflow-x: auto;
+      color: #ded6c8;
+      margin: 0 0 1rem;
+      white-space: pre;
+    }
+
+    .env-list {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 0.75rem 1.5rem;
+      margin: 1rem 0 0;
+      padding: 0;
+      list-style: none;
+      font-size: 0.9rem;
+    }
+
+    .env-list li {
+      border-left: 2px solid var(--brass-soft);
+      padding-left: 0.75rem;
+      color: var(--ink-muted);
+    }
+
+    .env-list code {
+      font-family: var(--mono);
+      font-size: 0.82rem;
+      color: var(--ink);
+    }
+
+    /* Footer */
+    .site-footer {
+      padding: 2rem 0 2.75rem;
+      font-size: 0.88rem;
+      color: var(--ink-muted);
+    }
+
+    .footer-inner {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+    }
+
+    .footer-links {
+      display: flex;
+      gap: 1.5rem;
+    }
+
+    .footer-links a:hover {
+      color: var(--ink);
+    }
+
+    @media (max-width: 920px) {
+      .hero-grid {
+        grid-template-columns: 1fr;
+        gap: 2.25rem;
+      }
+      .ruled-grid,
+      .env-list {
+        grid-template-columns: 1fr;
+      }
+      .nav-links {
+        display: none;
+      }
+    }
+
+    @media (max-width: 600px) {
+      .hero {
+        padding: 2.75rem 0 2.5rem;
+      }
+      .hero-facts {
+        grid-template-columns: 1fr;
+        gap: 0.85rem;
+      }
+      .ledger-table th:nth-child(3),
+      .ledger-table td:nth-child(3) {
+        display: none;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      html {
+        scroll-behavior: auto;
+      }
+      *, *::before, *::after {
+        transition-duration: 0.01ms !important;
+      }
+    }
+  </style>
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="#top">
+        <span class="brand-seal" aria-hidden="true">◈</span>
+        <span>Feria Polyglot</span>
+      </a>
+      <nav class="nav-links" aria-label="Primary">
+        <a href="#projection" data-i18n="nav_projection">Projection</a>
+        <a href="#architecture" data-i18n="nav_architecture">Architecture</a>
+        <a href="#deploy" data-i18n="nav_deploy">Launch</a>
+      </nav>
+      <div class="header-actions">
+        <div class="lang-switch" role="group" aria-label="Language">
+          <button type="button" class="lang-btn" id="btnLangEn" aria-pressed="true">EN</button>
+          <button type="button" class="lang-btn" id="btnLangUk" aria-pressed="false">UK</button>
+        </div>
+        <a class="btn btn-quiet" href="https://github.com/Basiliksys/Feria-Polyglot" target="_blank" rel="noopener">GitHub</a>
+      </div>
+    </div>
+  </header>
+
+  <main id="top">
+    <section class="hero">
+      <div class="container hero-grid">
+        <div class="hero-copy">
+          <h1 data-i18n="hero_title">Hear only the tongues your character knows.</h1>
+          <p class="hero-lead" data-i18n="hero_lead">
+            A real-time voice room and runic chronicle for tabletop D&amp;D. Fluent listeners hear clear speech with subtle atmospheric timbre; everyone else hears live vocoder syllables and reads server-sealed runes.
+          </p>
+          <div class="hero-cta">
+            <a class="btn btn-brass" href="https://github.com/Basiliksys/Feria-Polyglot" target="_blank" rel="noopener" data-i18n="cta_github">Open on GitHub</a>
+            <a class="btn btn-ghost" href="#deploy" data-i18n="cta_deploy">Launch a table</a>
+          </div>
+          <div class="hero-facts">
+            <div>
+              <div class="fact-value">15</div>
+              <div class="fact-label" data-i18n="fact_langs">Built-in tongues plus live DSP builder</div>
+            </div>
+            <div>
+              <div class="fact-value">24 kHz</div>
+              <div class="fact-label" data-i18n="fact_relay">Binary PCM relay fallback behind strict NAT</div>
+            </div>
+            <div>
+              <div class="fact-value">83 / 83</div>
+              <div class="fact-label" data-i18n="fact_tests">Automated server, WebRTC, and DSP tests</div>
+            </div>
+          </div>
+        </div>
+
+        <aside class="codex-desk" aria-label="Interactive projection preview">
+          <div class="desk-header">
+            <h2 class="desk-title" data-i18n="desk_title">Live listener projection</h2>
+            <span class="desk-status" data-i18n="desk_status">Server-projected</span>
+          </div>
+
+          <div class="control-group">
+            <div class="control-label">
+              <span data-i18n="lbl_speaker_lang">Spoken language</span>
+            </div>
+            <div class="pill-row" id="langChoices">
+              <button type="button" class="choice-btn" data-lang="common" aria-pressed="false">◈ Common</button>
+              <button type="button" class="choice-btn" data-lang="elvish" aria-pressed="false">❧ Elvish</button>
+              <button type="button" class="choice-btn" data-lang="infernal" aria-pressed="true">Ψ Infernal</button>
+              <button type="button" class="choice-btn" data-lang="kiros_ancient" aria-pressed="false">Ѫ Kiros Ancient</button>
+            </div>
+          </div>
+
+          <div class="control-group">
+            <div class="control-label">
+              <span data-i18n="lbl_listener">Listener at the table</span>
+            </div>
+            <div class="pill-row" id="listenerChoices">
+              <button type="button" class="choice-btn" data-listener="liora" aria-pressed="true">Liora (Druid)</button>
+              <button type="button" class="choice-btn" data-listener="amenemhet" aria-pressed="false">Amenemhet (Mage)</button>
+              <button type="button" class="choice-btn" data-listener="dm" aria-pressed="false">Game Master</button>
+            </div>
+            <label class="spell-toggle">
+              <input type="checkbox" id="comprehendCheck" />
+              <span data-i18n="lbl_comprehend">Active spell: Comprehend Languages</span>
+            </label>
+          </div>
+
+          <div class="projection-ledger">
+            <div class="projection-meta">
+              <span class="lang-badge" id="projectedLangBadge">? Unknown language</span>
+              <span class="voice-badge gibberish" id="projectedVoiceBadge">Vocoder gibberish</span>
+            </div>
+            <p class="chronicle-text obscured" id="projectedText"></p>
+          </div>
+
+          <div class="desk-footer">
+            <div class="reveal-controls">
+              <span data-i18n="lbl_reveal">DM decipher:</span>
+              <button type="button" class="reveal-btn" data-reveal="0" aria-pressed="true">0%</button>
+              <button type="button" class="reveal-btn" data-reveal="25" aria-pressed="false">25%</button>
+              <button type="button" class="reveal-btn" data-reveal="50" aria-pressed="false">50%</button>
+              <button type="button" class="reveal-btn" data-reveal="100" aria-pressed="false">100%</button>
+            </div>
+            <button type="button" class="btn btn-quiet" id="previewAudioBtn" data-i18n="btn_preview_audio">Preview acoustic timbre</button>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <section class="section" id="projection">
+      <div class="container">
+        <div class="section-head">
+          <h2 data-i18n="sec1_title">Every player receives a tailored reality</h2>
+          <p data-i18n="sec1_desc">
+            Instead of trusting the browser to hide text, the Node.js server transforms every message, handout, and whisper before it leaves the socket.
+          </p>
+        </div>
+
+        <table class="ledger-table">
+          <thead>
+            <tr>
+              <th data-i18n="th_listener">Listener state</th>
+              <th data-i18n="th_voice">What they hear</th>
+              <th data-i18n="th_chronicle">What the chronicle shows</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td data-i18n="row1_state">Speaks Common or knows the tongue</td>
+              <td data-i18n="row1_voice">100% intelligible voice with optional thematic filter and gentle reverb.</td>
+              <td data-i18n="row1_chronicle">Original text, exact language name, and option to translate for the party.</td>
+            </tr>
+            <tr>
+              <td data-i18n="row2_state">Does not know the tongue</td>
+              <td data-i18n="row2_voice">Live AudioWorklet vocoder resynthesis preserving speaker cadence and emotion without recognizable words.</td>
+              <td data-i18n="row2_chronicle">Deterministic runes per script style; language name masked as Unknown Language.</td>
+            </tr>
+            <tr>
+              <td data-i18n="row3_state">Telepathy whisper target or DM</td>
+              <td data-i18n="row3_voice">Private WebRTC signaling and binary PCM relay isolated exclusively to target and DM.</td>
+              <td data-i18n="row3_chronicle">Visible only to active session participants; future characters cannot read old whispers.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="section" id="architecture">
+      <div class="container">
+        <div class="section-head">
+          <h2 data-i18n="sec2_title">Built for unpredictable home networks</h2>
+          <p data-i18n="sec2_desc">
+            Designed around real tabletop sessions: quiet headsets, restrictive NATs, background tabs in Microsoft Edge, and free-tier cloud restarts.
+          </p>
+        </div>
+
+        <div class="ruled-grid">
+          <article class="ruled-cell">
+            <h3 data-i18n="arch1_title">WebRTC P2P with 5s Binary Relay</h3>
+            <p data-i18n="arch1_desc">
+              Perfect negotiation resolves simultaneous join collisions without dropping ICE candidates. Behind strict symmetric NATs, Cloudflare Realtime TURN or a 24 kHz Int16 binary WebSocket relay takes over automatically.
+            </p>
+            <div class="ruled-meta">peer-session.js + audio-protocol.js</div>
+          </article>
+          <article class="ruled-cell">
+            <h3 data-i18n="arch2_title">Shared DSP Buses &amp; Impulse Gate</h3>
+            <p data-i18n="arch2_desc">
+              Peers sharing a mode and preset reuse one reference-counted AudioWorklet chain while keeping individual volume and mute gains. Adaptive noise-floor tracking rejects keyboard clicks without chopping quiet mics.
+            </p>
+            <div class="ruled-meta">dsp-bus-registry.js + scrambler-worklet.js</div>
+          </article>
+          <article class="ruled-cell">
+            <h3 data-i18n="arch3_title">Background Tab &amp; Edge Resilience</h3>
+            <p data-i18n="arch3_desc">
+              An infrasonic 18 Hz pilot (-69 dBFS), DOM-attached audio tags, Web Locks, and throttled-interval detection prevent Edge SilentSinkSuspender and background tab throttling from muting players mid-session.
+            </p>
+            <div class="ruled-meta">audio-engine.js (ensureKeepAliveAudio)</div>
+          </article>
+          <article class="ruled-cell">
+            <h3 data-i18n="arch4_title">Upstash Redis State &amp; Instance Lock</h3>
+            <p data-i18n="arch4_desc">
+              Campaign languages, handouts, and chronicle history persist via debounced Upstash REST writes guarded by an instance ownership key, surviving zero-downtime Render deploys cleanly.
+            </p>
+            <div class="ruled-meta">state-store.js + render.yaml</div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="deploy">
+      <div class="container">
+        <div class="section-head">
+          <h2 data-i18n="sec3_title">Start a table in three minutes</h2>
+          <p data-i18n="sec3_desc">
+            Run locally for LAN or tunnel sessions, or deploy one web instance to Render with Upstash Redis and Cloudflare TURN.
+          </p>
+        </div>
+
+        <div class="setup-panel">
+          <div class="tab-bar">
+            <div class="tab-list" role="tablist">
+              <button type="button" class="tab-btn" role="tab" id="tabLocal" aria-selected="true" data-tab="local" data-i18n="tab_local">Local CLI</button>
+              <button type="button" class="tab-btn" role="tab" id="tabRender" aria-selected="false" data-tab="render" data-i18n="tab_render">Render Blueprint</button>
+            </div>
+            <button type="button" class="btn btn-quiet" id="copyCmdBtn" data-i18n="btn_copy">Copy commands</button>
+          </div>
+
+          <div class="tab-body" id="panelLocal">
+<pre class="code-box" id="codeLocal">git clone https://github.com/Basiliksys/Feria-Polyglot.git
+cd Feria-Polyglot
+npm ci
+npm test
+npm start</pre>
+            <p style="margin:0;color:var(--ink-muted);font-size:0.92rem;" data-i18n="local_note">
+              Open http://localhost:3456 — default local DM PIN is 1250, or run start-feria-voice.bat on Windows for an instant HTTPS tunnel.
+            </p>
+          </div>
+
+          <div class="tab-body" id="panelRender" hidden>
+<pre class="code-box" id="codeRender"># Render Dashboard Environment
+NODE_ENV=production
+FERIA_DM_PIN=&lt;your-secret-dm-pin&gt;
+UPSTASH_REDIS_REST_URL=&lt;upstash-rest-url&gt;
+UPSTASH_REDIS_REST_TOKEN=&lt;upstash-rest-token&gt;
+CF_TURN_KEY_ID=&lt;cloudflare-turn-key-id&gt;
+CF_TURN_API_TOKEN=&lt;cloudflare-turn-api-token&gt;</pre>
+            <ul class="env-list">
+              <li><code>FERIA_DM_PIN</code> — <span data-i18n="env_pin">Required in production; hides seed PIN from lobby.</span></li>
+              <li><code>UPSTASH_REDIS_*</code> — <span data-i18n="env_kv">Persists languages, characters, and chronicle across restarts.</span></li>
+              <li><code>CF_TURN_*</code> — <span data-i18n="env_turn">Auto-generates and caches 24h Cloudflare TURN tokens (1 TB/mo free).</span></li>
+              <li><code>numInstances: 1</code> — <span data-i18n="env_inst">Required by render.yaml for in-memory WebRTC signaling.</span></li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <span>Feria Polyglot — MIT License</span>
+      <div class="footer-links">
+        <a href="https://github.com/Basiliksys/Feria-Polyglot/blob/main/README.md" target="_blank" rel="noopener">README (EN)</a>
+        <a href="https://github.com/Basiliksys/Feria-Polyglot/blob/main/README.uk.md" target="_blank" rel="noopener">README (UK)</a>
+        <a href="https://github.com/Basiliksys/Feria-Polyglot/blob/main/LICENSE" target="_blank" rel="noopener">MIT License</a>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    (() => {
+      'use strict';
+
+      const SCRIPT_ALPHABETS = {
+        common: 'abcdefghijklmnopqrstuvwxyz',
+        elvish: 'αεηθικλμνξοπρστυφχψωάέήίόύώ',
+        infernal: 'ΨΩΔΘΛΞΠΣΦΧѰѮѲѴЖҘҠҤҪҮ†‡§∆∇',
+        ancient: 'ΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩѢѲѴѦ'
+      };
+
+      const LANGUAGES = {
+        common: { nameEn: 'Common', nameUk: 'Загальна', icon: '◈', script: 'common', color: '#e2e8f0', pitch: 220, mod: 0 },
+        elvish: { nameEn: 'Elvish', nameUk: 'Ельфійська', icon: '❧', script: 'elvish', color: '#8fd3bf', pitch: 310, mod: 18 },
+        infernal: { nameEn: 'Infernal', nameUk: 'Інфернальна', icon: 'Ψ', script: 'infernal', color: '#e6a3a3', pitch: 125, mod: 46 },
+        kiros_ancient: { nameEn: 'Kiros Ancient', nameUk: 'Давня мова Кіросу', icon: 'Ѫ', script: 'ancient', color: '#c99a4b', pitch: 155, mod: 28 }
+      };
+
+      const LISTENERS = {
+        liora: { knows: ['common', 'elvish'] },
+        amenemhet: { knows: ['common', 'infernal'] },
+        dm: { knows: ['common', 'elvish', 'infernal', 'kiros_ancient'], isDm: true }
+      };
+
+      const SAMPLES = {
+        en: {
+          common: 'Meet me by the northern gate before the bell tolls midnight.',
+          elvish: 'The silver leaves remember every oath spoken beneath the canopy.',
+          infernal: 'Seal the iron pact before the embers turn cold in the brazier.',
+          kiros_ancient: 'Beneath the sunken obelisk sleeps the first warden of Feria.'
+        },
+        uk: {
+          common: 'Зустрінемося біля північної брами до опівнічного дзвону.',
+          elvish: 'Срібне листя пам’ятає кожну клятву, дану під кронами.',
+          infernal: 'Скріпи залізний пакт, доки жар у жаровні ще не згас.',
+          kiros_ancient: 'Під затонулим обеліском спить перший хранитель Ферії.'
+        }
+      };
+
+      const I18N = {
+        en: {
+          nav_projection: 'Projection',
+          nav_architecture: 'Architecture',
+          nav_deploy: 'Launch',
+          hero_title: 'Hear only the tongues your character knows.',
+          hero_lead: 'A real-time voice room and runic chronicle for tabletop D&D. Fluent listeners hear clear speech with subtle atmospheric timbre; everyone else hears live vocoder syllables and reads server-sealed runes.',
+          cta_github: 'Open on GitHub',
+          cta_deploy: 'Launch a table',
+          fact_langs: 'Built-in tongues plus live DSP builder',
+          fact_relay: 'Binary PCM relay fallback behind strict NAT',
+          fact_tests: 'Automated server, WebRTC, and DSP tests',
+          desk_title: 'Live listener projection',
+          desk_status: 'Server-projected',
+          lbl_speaker_lang: 'Spoken language',
+          lbl_listener: 'Listener at the table',
+          lbl_comprehend: 'Active spell: Comprehend Languages',
+          lbl_reveal: 'DM decipher:',
+          btn_preview_audio: 'Preview acoustic timbre',
+          sec1_title: 'Every player receives a tailored reality',
+          sec1_desc: 'Instead of trusting the browser to hide text, the Node.js server transforms every message, handout, and whisper before it leaves the socket.',
+          th_listener: 'Listener state',
+          th_voice: 'What they hear',
+          th_chronicle: 'What the chronicle shows',
+          row1_state: 'Speaks Common or knows the tongue',
+          row1_voice: '100% intelligible voice with optional thematic filter and gentle reverb.',
+          row1_chronicle: 'Original text, exact language name, and option to translate for the party.',
+          row2_state: 'Does not know the tongue',
+          row2_voice: 'Live AudioWorklet vocoder resynthesis preserving speaker cadence and emotion without recognizable words.',
+          row2_chronicle: 'Deterministic runes per script style; language name masked as Unknown Language.',
+          row3_state: 'Telepathy whisper target or DM',
+          row3_voice: 'Private WebRTC signaling and binary PCM relay isolated exclusively to target and DM.',
+          row3_chronicle: 'Visible only to active session participants; future characters cannot read old whispers.',
+          sec2_title: 'Built for unpredictable home networks',
+          sec2_desc: 'Designed around real tabletop sessions: quiet headsets, restrictive NATs, background tabs in Microsoft Edge, and free-tier cloud restarts.',
+          arch1_title: 'WebRTC P2P with 5s Binary Relay',
+          arch1_desc: 'Perfect negotiation resolves simultaneous join collisions without dropping ICE candidates. Behind strict symmetric NATs, Cloudflare Realtime TURN or a 24 kHz Int16 binary WebSocket relay takes over automatically.',
+          arch2_title: 'Shared DSP Buses & Impulse Gate',
+          arch2_desc: 'Peers sharing a mode and preset reuse one reference-counted AudioWorklet chain while keeping individual volume and mute gains. Adaptive noise-floor tracking rejects keyboard clicks without chopping quiet mics.',
+          arch3_title: 'Background Tab & Edge Resilience',
+          arch3_desc: 'An infrasonic 18 Hz pilot (-69 dBFS), DOM-attached audio tags, Web Locks, and throttled-interval detection prevent Edge SilentSinkSuspender and background tab throttling from muting players mid-session.',
+          arch4_title: 'Upstash Redis State & Instance Lock',
+          arch4_desc: 'Campaign languages, handouts, and chronicle history persist via debounced Upstash REST writes guarded by an instance ownership key, surviving zero-downtime Render deploys cleanly.',
+          sec3_title: 'Start a table in three minutes',
+          sec3_desc: 'Run locally for LAN or tunnel sessions, or deploy one web instance to Render with Upstash Redis and Cloudflare TURN.',
+          tab_local: 'Local CLI',
+          tab_render: 'Render Blueprint',
+          btn_copy: 'Copy commands',
+          btn_copied: 'Copied',
+          local_note: 'Open http://localhost:3456 — default local DM PIN is 1250, or run start-feria-voice.bat on Windows for an instant HTTPS tunnel.',
+          env_pin: 'Required in production; hides seed PIN from lobby.',
+          env_kv: 'Persists languages, characters, and chronicle across restarts.',
+          env_turn: 'Auto-generates and caches 24h Cloudflare TURN tokens (1 TB/mo free).',
+          env_inst: 'Required by render.yaml for in-memory WebRTC signaling.',
+          unknown_lang: '? Unknown language',
+          mode_clean: 'Clean dry voice',
+          mode_atmo: 'Atmospheric timbre',
+          mode_gibberish: 'Vocoder gibberish'
+        },
+        uk: {
+          nav_projection: 'Проекція',
+          nav_architecture: 'Архітектура',
+          nav_deploy: 'Запуск',
+          hero_title: 'Чуйте лише ті мови, які знає ваш персонаж.',
+          hero_lead: 'Голосова зала та рунічна хроніка в реальному часі для настільного D&D. Ті, хто знає мову, чують розбірливий голос із легким тембром; інші чують живу вокодерну тарабарщину й бачать серверні руни.',
+          cta_github: 'Відкрити на GitHub',
+          cta_deploy: 'Запустити стіл',
+          fact_langs: 'Вбудованих мов і живий DSP-конструктор',
+          fact_relay: 'Бінарний PCM-релей за будь-якого NAT',
+          fact_tests: 'Автотестів сервера, WebRTC і DSP',
+          desk_title: 'Жива проекція для слухача',
+          desk_status: 'Проекція сервера',
+          lbl_speaker_lang: 'Мова мовця',
+          lbl_listener: 'Слухач за столом',
+          lbl_comprehend: 'Заклинання: Comprehend Languages',
+          lbl_reveal: 'Розшифровка ГМ:',
+          btn_preview_audio: 'Прослухати тембр',
+          sec1_title: 'Кожен гравець отримує власну реальність',
+          sec1_desc: 'Замість того щоб ховати текст на клієнті, Node.js-сервер перетворює кожне повідомлення, сувій і шепіт ще до відправки в сокет.',
+          th_listener: 'Стан слухача',
+          th_voice: 'Що він чує',
+          th_chronicle: 'Що показує хроніка',
+          row1_state: 'Говорить Загальною або знає мову',
+          row1_voice: '100% розбірливий голос із опційним тематичним фільтром і легкою луною.',
+          row1_chronicle: 'Оригінальний текст, точна назва мови та кнопка «Перекласти групі».',
+          row2_state: 'Не знає мови',
+          row2_voice: 'Живий AudioWorklet-вокодер зберігає темп і емоцію мовця, прибираючи розбірливі слова.',
+          row2_chronicle: 'Детерміновані руни відповідного алфавіту; назва мови прихована як «Невідома мова».',
+          row3_state: 'Ціль телепатичного шепоту або ГМ',
+          row3_voice: 'Приватний WebRTC-сигналінг і бінарний PCM-релей ізольовані суворо між ціллю та ГМ.',
+          row3_chronicle: 'Історія прив’язана до активних сесій — наступний гравець за тим самим героєм не прочитає старий шепіт.',
+          sec2_title: 'Створено для реальних домашніх мереж',
+          sec2_desc: 'З урахуванням тихих гарнітур, складних NAT, фонових вкладок у Microsoft Edge та безкоштовних перезапусків у хмарі.',
+          arch1_title: 'WebRTC P2P і 5-сек бінарний релей',
+          arch1_desc: 'Perfect negotiation розв’язує колізії підключення без втрати ICE-кандидатів. За жорстким NAT автоматично підхоплюють Cloudflare Realtime TURN або бінарний 24 кГц PCM-релей.',
+          arch2_title: 'Спільні DSP-шини й імпульсний шумодав',
+          arch2_desc: 'Слухачі з однаковим режимом і пресетом ділять одну спільну AudioWorklet-шину зі збереженням індивідуальної гучності. Адаптивний шумодав відсікає кліки клавіатури без обрізання тихих мікрофонів.',
+          arch3_title: 'Стійкість у фонових вкладках Edge',
+          arch3_desc: 'Інфразвуковий пілот 18 Гц (-69 dBFS), прив’язані до DOM аудіо-елементи, Web Lock і детекція тротлінгу не дають Edge вимкнути звук при переході на іншу вкладку.',
+          arch4_title: 'Upstash Redis і блокування інстанса',
+          arch4_desc: 'Мови, сувої та хроніка зберігаються через дебаунсовані REST-записи в Upstash із lock-ключем власника, переживаючи безшовні деплої на Render.',
+          sec3_title: 'Запуск столу за три хвилини',
+          sec3_desc: 'Працює локально для LAN/тунелю або розгортається одним веб-інстансом на Render з Upstash Redis і Cloudflare TURN.',
+          tab_local: 'Локально (CLI)',
+          tab_render: 'Render Blueprint',
+          btn_copy: 'Копіювати команди',
+          btn_copied: 'Скопійовано',
+          local_note: 'Відкрийте http://localhost:3456 — локальний PIN Майстра 1250, або запустіть start-feria-voice.bat на Windows для публічного HTTPS-тунелю.',
+          env_pin: 'Обов’язковий у production; приховує seed PIN у лобі.',
+          env_kv: 'Зберігає мови, персонажів і хроніку між рестартами.',
+          env_turn: 'Автоматично генерує й кешує токени Cloudflare TURN (1 ТБ/міс безкоштовно).',
+          env_inst: 'Вимога render.yaml для WebRTC-сигналінгу в пам’яті.',
+          unknown_lang: '? Невідома мова',
+          mode_clean: 'Чистий голос',
+          mode_atmo: 'Атмосферний тембр',
+          mode_gibberish: 'Вокодерна тарабарщина'
+        }
+      };
+
+      function deterministicHash(str) {
+        let h = 2166136261;
+        for (let i = 0; i < str.length; i++) {
+          h ^= str.charCodeAt(i);
+          h = Math.imul(h, 16777619);
+        }
+        return h >>> 0;
+      }
+
+      function translateToRunes(text, scriptStyle, revealPercent, seed = 42) {
+        if (revealPercent >= 100) return text;
+        const glyphs = Array.from(SCRIPT_ALPHABETS[scriptStyle] || SCRIPT_ALPHABETS.ancient);
+        const tokens = text.match(/[\p{L}\p{N}_'-]+|[^\p{L}\p{N}_'-]+/gu) || [text];
+        const wordIndices = [];
+        for (let i = 0; i < tokens.length; i++) {
+          if (/^[\p{L}\p{N}_'-]+$/u.test(tokens[i])) wordIndices.push(i);
+        }
+        const revealed = new Set();
+        if (revealPercent > 0 && wordIndices.length > 0) {
+          const count = Math.round((wordIndices.length * revealPercent) / 100);
+          const ranked = wordIndices
+            .map((tokenIdx, wordOrder) => ({ tokenIdx, score: deterministicHash(`${seed}:${wordOrder}:${tokens[tokenIdx]}`) }))
+            .sort((a, b) => a.score - b.score);
+          for (let i = 0; i < count; i++) revealed.add(ranked[i].tokenIdx);
+        }
+        return tokens.map((token, tokenIdx) => {
+          if (!/^[\p{L}\p{N}_'-]+$/u.test(token) || revealed.has(tokenIdx)) return token;
+          return Array.from(token).map((ch, charIdx) => {
+            if (ch === '-' || ch === "'") return ch;
+            return glyphs[deterministicHash(`${seed}:${scriptStyle}:${tokenIdx}:${charIdx}:${ch}`) % glyphs.length];
+          }).join('');
+        }).join('');
+      }
+
+      let uiLang = 'en';
+      let activeLang = 'infernal';
+      let activeListener = 'liora';
+      let revealPct = 0;
+      let activeTab = 'local';
+      let audioCtx = null;
+
+      function renderProjection() {
+        const t = I18N[uiLang];
+        const lang = LANGUAGES[activeLang];
+        const listener = LISTENERS[activeListener];
+        const comprehend = document.getElementById('comprehendCheck').checked;
+        const understood = activeLang === 'common' || listener.isDm || comprehend || listener.knows.includes(activeLang);
+
+        const langBadge = document.getElementById('projectedLangBadge');
+        const voiceBadge = document.getElementById('projectedVoiceBadge');
+        const textEl = document.getElementById('projectedText');
+
+        const langLabel = uiLang === 'uk' ? lang.nameUk : lang.nameEn;
+        const showLang = understood || revealPct >= 100;
+        langBadge.textContent = showLang ? `${lang.icon} ${langLabel}` : t.unknown_lang;
+        langBadge.style.color = showLang ? lang.color : 'var(--ink-muted)';
+
+        let modeClass = 'clean';
+        let modeText = t.mode_clean;
+        if (!understood) {
+          modeClass = 'gibberish';
+          modeText = t.mode_gibberish;
+        } else if (activeLang !== 'common') {
+          modeClass = 'atmospheric';
+          modeText = t.mode_atmo;
+        }
+        voiceBadge.className = `voice-badge ${modeClass}`;
+        voiceBadge.textContent = modeText;
+
+        const sourceText = SAMPLES[uiLang][activeLang];
+        const effectiveReveal = understood ? 100 : revealPct;
+        textEl.textContent = translateToRunes(sourceText, lang.script, effectiveReveal, 42);
+        textEl.classList.toggle('obscured', effectiveReveal < 100);
+      }
+
+      function applyI18n() {
+        const t = I18N[uiLang];
+        document.documentElement.lang = uiLang;
+        document.querySelectorAll('[data-i18n]').forEach((el) => {
+          const key = el.getAttribute('data-i18n');
+          if (t[key]) el.textContent = t[key];
+        });
+        document.getElementById('btnLangEn').setAttribute('aria-pressed', String(uiLang === 'en'));
+        document.getElementById('btnLangUk').setAttribute('aria-pressed', String(uiLang === 'uk'));
+        renderProjection();
+      }
+
+      document.getElementById('btnLangEn').addEventListener('click', () => { uiLang = 'en'; applyI18n(); });
+      document.getElementById('btnLangUk').addEventListener('click', () => { uiLang = 'uk'; applyI18n(); });
+
+      document.getElementById('langChoices').addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-lang]');
+        if (!btn) return;
+        activeLang = btn.dataset.lang;
+        document.querySelectorAll('#langChoices [data-lang]').forEach((b) => {
+          b.setAttribute('aria-pressed', String(b === btn));
+        });
+        renderProjection();
+      });
+
+      document.getElementById('listenerChoices').addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-listener]');
+        if (!btn) return;
+        activeListener = btn.dataset.listener;
+        document.querySelectorAll('#listenerChoices [data-listener]').forEach((b) => {
+          b.setAttribute('aria-pressed', String(b === btn));
+        });
+        renderProjection();
+      });
+
+      document.getElementById('comprehendCheck').addEventListener('change', renderProjection);
+
+      document.querySelectorAll('.reveal-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          revealPct = Number(btn.dataset.reveal);
+          document.querySelectorAll('.reveal-btn').forEach((b) => {
+            b.setAttribute('aria-pressed', String(b === btn));
+          });
+          renderProjection();
+        });
+      });
+
+      // Short acoustic preview comparing Clean, Atmospheric, and Vocoder cadence
+      document.getElementById('previewAudioBtn').addEventListener('click', async () => {
+        try {
+          const Ctx = window.AudioContext || window.webkitAudioContext;
+          if (!Ctx) return;
+          if (!audioCtx) audioCtx = new Ctx();
+          if (audioCtx.state === 'suspended') await audioCtx.resume();
+
+          const lang = LANGUAGES[activeLang];
+          const listener = LISTENERS[activeListener];
+          const comprehend = document.getElementById('comprehendCheck').checked;
+          const understood = activeLang === 'common' || listener.isDm || comprehend || listener.knows.includes(activeLang);
+
+          const now = audioCtx.currentTime;
+          const syllables = understood ? [1, 1.06, 0.98] : [0.85, 1.24, 0.78, 1.15, 0.9];
+          syllables.forEach((ratio, idx) => {
+            const start = now + idx * (understood ? 0.19 : 0.13);
+            const dur = understood ? 0.15 : 0.10;
+            const osc = audioCtx.createOscillator();
+            const filter = audioCtx.createBiquadFilter();
+            const gain = audioCtx.createGain();
+
+            osc.type = understood ? 'sine' : 'sawtooth';
+            osc.frequency.setValueAtTime(lang.pitch * ratio, start);
+            filter.type = 'bandpass';
+            filter.frequency.setValueAtTime(understood ? 900 : 550 + idx * 170, start);
+            filter.Q.setValueAtTime(understood ? 0.8 : 3.2, start);
+
+            gain.gain.setValueAtTime(0.0001, start);
+            gain.gain.exponentialRampToValueAtTime(understood ? 0.08 : 0.06, start + 0.02);
+            gain.gain.exponentialRampToValueAtTime(0.0001, start + dur);
+
+            osc.connect(filter);
+            filter.connect(gain);
+            gain.connect(audioCtx.destination);
+            osc.start(start);
+            osc.stop(start + dur + 0.01);
+          });
+        } catch {}
+      });
+
+      document.querySelectorAll('[data-tab]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          activeTab = btn.dataset.tab;
+          document.querySelectorAll('[data-tab]').forEach((b) => {
+            b.setAttribute('aria-selected', String(b === btn));
+          });
+          document.getElementById('panelLocal').hidden = activeTab !== 'local';
+          document.getElementById('panelRender').hidden = activeTab !== 'render';
+        });
+      });
+
+      document.getElementById('copyCmdBtn').addEventListener('click', async () => {
+        const btn = document.getElementById('copyCmdBtn');
+        const text = document.getElementById(activeTab === 'local' ? 'codeLocal' : 'codeRender').textContent;
+        try {
+          await navigator.clipboard.writeText(text);
+          btn.textContent = I18N[uiLang].btn_copied;
+          setTimeout(() => { btn.textContent = I18N[uiLang].btn_copy; }, 1600);
+        } catch {}
+      });
+
+      renderProjection();
+    })();
+  </script>
+</body>
+</html>
