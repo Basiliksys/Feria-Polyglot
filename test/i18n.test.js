@@ -20,13 +20,14 @@ test('t() interpolates variables and langName() localises built-in vs custom ton
   i18n.setLang('en');
   assert.equal(i18n.getLang(), 'en');
   assert.equal(i18n.t('session_reconnecting_attempt', { n: 3 }), 'Reconnecting... (attempt 3)');
-  assert.equal(i18n.langName({ id: 'infernal', name: 'Інфернальна' }), 'Infernal');
-  assert.equal(i18n.langName('unknown', 'Невідома мова'), 'Unknown language');
+  assert.equal(i18n.langName({ id: 'infernal', name: 'Infernal' }), 'Infernal');
+  assert.equal(i18n.langName('unknown', 'Unknown language'), 'Unknown language');
   assert.equal(i18n.langName({ id: 'custom_123', name: 'Shadow Cant' }), 'Shadow Cant');
 
   i18n.setLang('uk');
   assert.equal(i18n.getLang(), 'uk');
   assert.equal(i18n.t('session_reconnecting_attempt', { n: 3 }), 'Відновлення з’єднання... (спроба 3)');
-  assert.equal(i18n.langName({ id: 'infernal', name: 'Інфернальна' }), 'Інфернальна');
-  assert.equal(i18n.langName('unknown', 'Невідома мова'), 'Невідома мова');
+  assert.equal(i18n.langName({ id: 'infernal', name: 'Infernal' }), 'Інфернальна');
+  assert.equal(i18n.langName('unknown', 'Unknown language'), 'Невідома мова');
+  assert.equal(i18n.langName({ id: 'custom_123', name: 'Shadow Cant' }), 'Shadow Cant');
 });

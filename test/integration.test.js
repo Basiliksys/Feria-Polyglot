@@ -177,14 +177,14 @@ test('Render-style server: projection, whispers, validation and restart persiste
   dm.clear();
   liora.clear();
   amenemhet.clear();
-  dm.send({ type: 'CHAT_MESSAGE', text: 'Секретна фраза для перевірки', languageId: 'infernal' });
+  dm.send({ type: 'CHAT_MESSAGE', text: 'Secret phrase for verification', languageId: 'infernal' });
   const dmMessage = (await dm.waitFor('CHAT_MESSAGE_NEW')).message;
   const lioraMessage = (await liora.waitFor('CHAT_MESSAGE_NEW')).message;
   const amenemhetKnowsInfernal = SEED.characters.find((c) => c.id === 'amenemhet').languages.includes('infernal');
-  assert.equal(dmMessage.text, 'Секретна фраза для перевірки');
+  assert.equal(dmMessage.text, 'Secret phrase for verification');
   assert.equal(dmMessage.languageId, 'infernal');
   assert.notEqual(lioraMessage.text, dmMessage.text);
-  assert.equal(lioraMessage.languageName, 'Невідома мова');
+  assert.equal(lioraMessage.languageName, 'Unknown language');
   assert.equal(lioraMessage.languageId, 'unknown');
   if (amenemhetKnowsInfernal) {
     const amenMessage = (await amenemhet.waitFor('CHAT_MESSAGE_NEW')).message;
@@ -197,7 +197,7 @@ test('Render-style server: projection, whispers, validation and restart persiste
   amenemhet.clear();
   dm.send({ type: 'SET_WHISPER_TARGET', targetClientId: lioraJoin.clientId, targetCharacterId: null });
   await dm.waitFor('SELF_WHISPER_UPDATED');
-  dm.send({ type: 'CHAT_MESSAGE', text: 'Приватний шепіт', languageId: 'common' });
+  dm.send({ type: 'CHAT_MESSAGE', text: 'Private whisper', languageId: 'common' });
   const whisper = (await liora.waitFor('CHAT_MESSAGE_NEW')).message;
   assert.equal(whisper.isWhisper, true);
   assert.equal(amenemhet.count('CHAT_MESSAGE_NEW'), 0);
@@ -244,7 +244,7 @@ test('Render-style server: projection, whispers, validation and restart persiste
   pinProbe.clear();
   pinProbe.send({ type: 'JOIN', role: 'dm', pin: PIN });
   const throttled = await pinProbe.waitFor('JOIN_ERROR');
-  assert.match(throttled.error, /Забагато спроб/);
+  assert.match(throttled.error, /Too many login attempts/);
   pinProbe.ws.close();
 
   // 6. State survives a full process restart via Upstash.
@@ -252,7 +252,7 @@ test('Render-style server: projection, whispers, validation and restart persiste
   const beforeSave = await fetch(`http://127.0.0.1:${port}/api/health`)
     .then((r) => r.json())
     .then((h) => h.lastSaveAt);
-  dm.send({ type: 'CHAT_MESSAGE', text: 'ПЕРЕВІРКА-ЗБЕРЕЖЕННЯ', languageId: 'common' });
+  dm.send({ type: 'CHAT_MESSAGE', text: 'PERSISTENCE-CHECK', languageId: 'common' });
   await dm.waitFor('CHAT_MESSAGE_NEW');
   await waitForFlush(port, beforeSave);
   assert.ok(kv.keys.has(env.STATE_KEY));
@@ -262,7 +262,7 @@ test('Render-style server: projection, whispers, validation and restart persiste
   const reconnected = await connectClient(port);
   reconnected.send({ type: 'JOIN', role: 'player', characterId: 'adrian' });
   const rejoined = await reconnected.waitFor('JOIN_SUCCESS');
-  assert.ok(rejoined.messages.some((m) => m.text === 'ПЕРЕВІРКА-ЗБЕРЕЖЕННЯ'));
+  assert.ok(rejoined.messages.some((m) => m.text === 'PERSISTENCE-CHECK'));
 
   dm.ws.close();
   reconnected.ws.close();
@@ -403,11 +403,11 @@ test('Live language creation, long names, character assignment, persistence, and
     await liora.waitFor('JOIN_SUCCESS');
     await amenemhet.waitFor('JOIN_SUCCESS');
 
-    // Create a language with a 76-char Ukrainian name and assign it to Liora immediately.
+    // Create a language with a 76-char name and assign it to Liora immediately.
     dm.clear();
     liora.clear();
     amenemhet.clear();
-    const longName = 'Стародавній_Діалект_Тіньового_Оракула_Північних_Гір_та_Затонулих_Храмів_Ферії';
+    const longName = 'Ancient_Dialect_Of_The_Shadow_Oracle_From_Northern_Peaks_And_Sunken_Temples';
     const beforeSave = await fetch(`http://127.0.0.1:${port}/api/health`).then((r) => r.json()).then((h) => h.lastSaveAt);
     dm.send({
       type: 'DM_CREATE_LANGUAGE',

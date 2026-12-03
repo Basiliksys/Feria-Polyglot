@@ -19,7 +19,7 @@ const {
 function peer(id, overrides = {}) {
   return {
     clientId: id, characterId: `char-${id}`, role: 'player', displayName: id,
-    understood: true, languageId: 'common', languageName: 'Загальна',
+    understood: true, languageId: 'common', languageName: 'Common',
     ...overrides
   };
 }

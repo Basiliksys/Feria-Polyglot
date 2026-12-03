@@ -3,7 +3,7 @@
   "languages": [
     {
       "id": "common",
-      "name": "Загальна",
+      "name": "Common",
       "category": "standard",
       "color": "#e2e8f0",
       "icon": "◈",
@@ -24,7 +24,7 @@
     },
     {
       "id": "elvish",
-      "name": "Ельфійська",
+      "name": "Elvish",
       "category": "standard",
       "color": "#34d399",
       "icon": "❧",
@@ -45,7 +45,7 @@
     },
     {
       "id": "dwarvish",
-      "name": "Дворфійська",
+      "name": "Dwarvish",
       "category": "standard",
       "color": "#f59e0b",
       "icon": "ᛏ",
@@ -66,7 +66,7 @@
     },
     {
       "id": "draconic",
-      "name": "Драконяча",
+      "name": "Draconic",
       "category": "exotic",
       "color": "#ef4444",
       "icon": "Δ",
@@ -87,7 +87,7 @@
     },
     {
       "id": "infernal",
-      "name": "Інфернальна",
+      "name": "Infernal",
       "category": "exotic",
       "color": "#dc2626",
       "icon": "Ψ",
@@ -108,7 +108,7 @@
     },
     {
       "id": "abyssal",
-      "name": "Абіссальна",
+      "name": "Abyssal",
       "category": "exotic",
       "color": "#991b1b",
       "icon": "⸸",
@@ -129,7 +129,7 @@
     },
     {
       "id": "druidic",
-      "name": "Друїдична",
+      "name": "Druidic",
       "category": "exotic",
       "color": "#10b981",
       "icon": "ᛉ",
@@ -150,7 +150,7 @@
     },
     {
       "id": "primordial",
-      "name": "Первинна",
+      "name": "Primordial",
       "category": "exotic",
       "color": "#06b6d4",
       "icon": "≈",
@@ -171,7 +171,7 @@
     },
     {
       "id": "deep_speech",
-      "name": "Глибинна мова",
+      "name": "Deep Speech",
       "category": "exotic",
       "color": "#a855f7",
       "icon": "◉",
@@ -192,7 +192,7 @@
     },
     {
       "id": "celestial",
-      "name": "Небесна",
+      "name": "Celestial",
       "category": "exotic",
       "color": "#fde047",
       "icon": "✦",
@@ -213,7 +213,7 @@
     },
     {
       "id": "thieves_cant",
-      "name": "Злодійський жаргон",
+      "name": "Thieves' Cant",
       "category": "exotic",
       "color": "#64748b",
       "icon": "‡",
@@ -234,7 +234,7 @@
     },
     {
       "id": "undercommon",
-      "name": "Підземна загальна",
+      "name": "Undercommon",
       "category": "exotic",
       "color": "#6366f1",
       "icon": "⊘",
@@ -255,7 +255,7 @@
     },
     {
       "id": "kiros_ancient",
-      "name": "Давня мова Кіросу",
+      "name": "Kiros Ancient",
       "category": "feria",
       "color": "#c084fc",
       "icon": "Ѫ",
@@ -276,7 +276,7 @@
     },
     {
       "id": "niman_cipher",
-      "name": "Імперський Шифр Німану",
+      "name": "Niman Imperial Cipher",
       "category": "feria",
       "color": "#94a3b8",
       "icon": "⌬",
@@ -297,7 +297,7 @@
     },
     {
       "id": "steppe_turs",
-      "name": "Степова говірка Турсу",
+      "name": "Steppe Turs Dialect",
       "category": "feria",
       "color": "#d97706",
       "icon": "ᚱ",
@@ -320,8 +320,8 @@
   "characters": [
     {
       "id": "amenemhet",
-      "name": "Аменемхет-Кемі",
-      "title": "Маг Вищого Чародійства",
+      "name": "Amenemhet-Kemi",
+      "title": "Archmage of High Sorcery",
       "icon": "☽",
       "avatarColor": "#a855f7",
       "languages": [
@@ -336,8 +336,8 @@
     },
     {
       "id": "adrian",
-      "name": "Адріан Морвейн",
-      "title": "Шукач Саркофага",
+      "name": "Adrian Morvane",
+      "title": "Sarcophagus Seeker",
       "icon": "†",
       "avatarColor": "#ef4444",
       "languages": [
@@ -352,8 +352,8 @@
     },
     {
       "id": "liora",
-      "name": "Ліора",
-      "title": "Друїд / Стихійний вогонь",
+      "name": "Liora",
+      "title": "Druid / Elemental Fire",
       "icon": "ᛉ",
       "avatarColor": "#10b981",
       "languages": [
@@ -368,8 +368,8 @@
     },
     {
       "id": "jagatai",
-      "name": "Джагатай Кара-Буран",
-      "title": "Воїн Ехо / Сотник «Чорна Буря»",
+      "name": "Jagatai Kara-Buran",
+      "title": "Echo Knight / Captain \"Black Storm\"",
       "icon": "ᚱ",
       "avatarColor": "#d97706",
       "languages": [

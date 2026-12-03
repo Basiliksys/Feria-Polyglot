@@ -502,7 +502,7 @@ test('a later player with the sender character cannot read old whispers', { time
     type: 'SET_WHISPER_TARGET', targetClientId: null, targetCharacterId: 'amenemhet'
   });
   await first.waitFor('SELF_WHISPER_UPDATED');
-  first.send({ type: 'CHAT_MESSAGE', text: 'ТАЄМНИЦЯ-ІСТОРІЇ', languageId: 'common' });
+  first.send({ type: 'CHAT_MESSAGE', text: 'SECRET-HISTORY', languageId: 'common' });
   await first.waitFor('CHAT_MESSAGE_NEW');
   first.ws.close();
 
@@ -510,7 +510,7 @@ test('a later player with the sender character cannot read old whispers', { time
   successor.send({ type: 'JOIN', role: 'player', characterId: 'liora' });
   const rejoined = await successor.waitFor('JOIN_SUCCESS');
   assert.notEqual(joined.clientId, rejoined.clientId);
-  assert.ok(!rejoined.messages.some((m) => m.text === 'ТАЄМНИЦЯ-ІСТОРІЇ'),
+  assert.ok(!rejoined.messages.some((m) => m.text === 'SECRET-HISTORY'),
     'whispers are scoped to the original client, not a reusable character id');
   successor.ws.close();
 });
@@ -531,14 +531,14 @@ test('a later player with the target character cannot read old whispers', { time
     type: 'SET_WHISPER_TARGET', targetClientId: null, targetCharacterId: 'amenemhet'
   });
   await sender.waitFor('SELF_WHISPER_UPDATED');
-  sender.send({ type: 'CHAT_MESSAGE', text: 'ТАЄМНИЦЯ-ДЛЯ-АМЕНЕМХЕТА', languageId: 'common' });
+  sender.send({ type: 'CHAT_MESSAGE', text: 'SECRET-FOR-AMENEMHET', languageId: 'common' });
   await sender.waitFor('CHAT_MESSAGE_NEW');
   sender.ws.close();
 
   const target = await connectClient(port);
   target.send({ type: 'JOIN', role: 'player', characterId: 'amenemhet' });
   const joined = await target.waitFor('JOIN_SUCCESS');
-  assert.ok(!joined.messages.some((m) => m.text === 'ТАЄМНИЦЯ-ДЛЯ-АМЕНЕМХЕТА'),
+  assert.ok(!joined.messages.some((m) => m.text === 'SECRET-FOR-AMENEMHET'),
     'character-targeted whispers are bound to the sessions online at send time');
   target.ws.close();
 });
@@ -563,19 +563,19 @@ test('the graceful-shutdown path flushes a pending mutation before exit', { time
   player.send({ type: 'JOIN', role: 'player', characterId: 'adrian' });
   await player.waitFor('JOIN_SUCCESS');
   player.clear();
-  player.send({ type: 'CHAT_MESSAGE', text: 'ПЕРЕВІРКА-SIGTERM', languageId: 'common' });
+  player.send({ type: 'CHAT_MESSAGE', text: 'CHECK-SIGTERM', languageId: 'common' });
   await player.waitFor('CHAT_MESSAGE_NEW'); // handled, but debounce has not run
   player.ws.close();
 
   await gracefulStop(server);
   const raw = kv.keys.get(env.STATE_KEY);
-  assert.ok(raw && raw.includes('ПЕРЕВІРКА-SIGTERM'), 'final mutation must be flushed on SIGTERM');
+  assert.ok(raw && raw.includes('CHECK-SIGTERM'), 'final mutation must be flushed on SIGTERM');
 
   server = await startServer(env);
   const reconnected = await connectClient(port);
   reconnected.send({ type: 'JOIN', role: 'player', characterId: 'liora' });
   const joined = await reconnected.waitFor('JOIN_SUCCESS');
-  assert.ok(joined.messages.some((m) => m.text === 'ПЕРЕВІРКА-SIGTERM'));
+  assert.ok(joined.messages.some((m) => m.text === 'CHECK-SIGTERM'));
   reconnected.ws.close();
 });
 

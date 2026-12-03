@@ -52,12 +52,12 @@ test('normalizeState upgrades legacy presets but keeps DM customisations', () =>
     languages: [
       {
         id: 'dwarvish',
-        name: 'Дворфійська',
+        name: 'Dwarvish',
         dspPreset: LEGACY_DSP_PRESETS.dwarvish
       },
       {
         id: 'infernal',
-        name: 'Інфернальна (кастом)',
+        name: 'Infernal (custom)',
         dspPreset: { ...LEGACY_DSP_PRESETS.infernal, reverbMix: 0.77 }
       }
     ]
@@ -74,13 +74,13 @@ test('normalizeState clamps, filters and sanitizes hostile input', () => {
   const state = normalizeState({
     dmPin: 'x'.repeat(500),
     languages: [
-      { id: 'elvish', name: '  Ельфійська  ', color: 'red', icon: '<script>', scriptStyle: 'nope', dspPreset: { grainSizeMs: 99999 } },
-      { id: 'elvish', name: 'Дублюват' },
+      { id: 'elvish', name: '  Elvish  ', color: 'red', icon: '<script>', scriptStyle: 'nope', dspPreset: { grainSizeMs: 99999 } },
+      { id: 'elvish', name: 'Duplicate' },
       { id: '../../bad', name: 'Bad id' }
     ],
     characters: [
-      { id: 'liora', name: 'Ліора', avatarColor: '#zzzzzz', languages: ['elvish', 'missing'], forcedLanguage: 'ghost' },
-      { id: 'liora', name: 'Дублюват' }
+      { id: 'liora', name: 'Liora', avatarColor: '#zzzzzz', languages: ['elvish', 'missing'], forcedLanguage: 'ghost' },
+      { id: 'liora', name: 'Duplicate' }
     ],
     messages: [
       {
@@ -139,7 +139,7 @@ test('CampaignStore reads from Upstash, writes back, and restores after a restar
 
   loaded.messages.push({
     id: 'msg-42',
-    text: 'Привіт',
+    text: 'Hello',
     languageId: 'common',
     timestamp: 1,
     seed: 1,

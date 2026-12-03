@@ -1,7 +1,7 @@
 {
   "name": "feria-voice",
   "version": "1.0.0",
-  "description": "Feria Polyglot — Веб-застосунок мовної механіки D&D для Discord-сесій з миттєвим DSP-спотворенням, рунічним чатом та древніми написами",
+  "description": "Feria Polyglot — Real-time D&D language voice router with live Web Audio DSP scrambling, telepathy whispers, and runic chronicle",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",

@@ -108,7 +108,7 @@ function getCharacterById(characterId) {
 function generateUniqueLanguageId(name) {
   const slug = String(name || '')
     .toLowerCase()
-    .replace(/[^a-z0-9а-яіїєґ]+/gi, '_')
+    .replace(/[^\p{L}\p{N}]+/gu, '_')
     .replace(/^_+|_+$/g, '')
     .slice(0, 40);
   const base = slug || 'lang';
@@ -324,7 +324,7 @@ function projectLanguageForListener(speakerClient, listenerClient) {
   if (whisperOn && !whisperAllowed) {
     return {
       languageId: 'whisper',
-      languageName: 'Таємний шепіт',
+      languageName: 'Secret whisper',
       languageIcon: '~',
       languageColor: '#64748b',
       scriptStyle: lang.scriptStyle,
@@ -357,7 +357,7 @@ function projectLanguageForListener(speakerClient, listenerClient) {
 
   return {
     languageId: 'unknown',
-    languageName: 'Невідома мова',
+    languageName: 'Unknown language',
     languageIcon: '?',
     languageColor: '#64748b',
     scriptStyle: lang.scriptStyle,
@@ -376,7 +376,7 @@ function buildPeerSummaryForListener(peerClient, listenerClient) {
     clientId: peerClient.id,
     role: peerClient.role,
     characterId: peerClient.characterId || null,
-    displayName: peerClient.role === 'dm' ? 'Майстер (ГМ)' : (char ? char.name : 'Гравець'),
+    displayName: peerClient.role === 'dm' ? 'Game Master (GM)' : (char ? char.name : 'Player'),
     title: peerClient.role === 'dm' ? 'Game Master' : (char ? char.title : ''),
     icon: peerClient.role === 'dm' ? '♔' : (char ? char.icon : '❖'),
     avatarColor: peerClient.role === 'dm' ? '#c89d54' : (char ? char.avatarColor : '#6366f1'),
@@ -421,7 +421,7 @@ function projectMessageForListener(msg, listenerClient) {
     title: msg.title || null,
     timestamp: msg.timestamp,
     languageId: showLanguageName ? lang.id : 'unknown',
-    languageName: showLanguageName ? lang.name : 'Невідома мова',
+    languageName: showLanguageName ? lang.name : 'Unknown language',
     languageIcon: showLanguageName ? lang.icon : '?',
     languageColor: showLanguageName ? lang.color : '#64748b',
     scriptStyle: lang.scriptStyle,
@@ -978,7 +978,7 @@ wss.on('connection', (ws, req) => {
       if (!rateLimits[bucket].consume(rateKey(client, bucket), cost)) {
         stats.rejectedMessages++;
         if (bucket === 'chat' || bucket === 'mutation') {
-          sendJson(ws, { type: 'ERROR', error: 'Занадто багато дій, зачекайте.' });
+          sendJson(ws, { type: 'ERROR', error: 'Too many actions, please wait.' });
         }
         return;
       }
@@ -1044,11 +1044,11 @@ function handleMessage(client, data) {
         const expectedPin = DM_PIN || String(state.dmPin);
         const pinBucket = `pin:${client.ip}`;
         if (!rateLimits.pin.consume(pinBucket)) {
-          sendJson(client.ws, { type: 'JOIN_ERROR', error: 'Забагато спроб входу. Спробуйте пізніше.' });
+          sendJson(client.ws, { type: 'JOIN_ERROR', error: 'Too many login attempts. Please try again later.' });
           return;
         }
         if (String(data.pin || '') !== String(expectedPin)) {
-          sendJson(client.ws, { type: 'JOIN_ERROR', error: 'Невірний PIN-код Майстра.' });
+          sendJson(client.ws, { type: 'JOIN_ERROR', error: 'Invalid GM PIN.' });
           return;
         }
         rateLimits.pin.reset(pinBucket);
@@ -1063,7 +1063,7 @@ function handleMessage(client, data) {
       } else {
         const char = getCharacterById(data.characterId);
         if (!char) {
-          sendJson(client.ws, { type: 'JOIN_ERROR', error: 'Персонажа не знайдено.' });
+          sendJson(client.ws, { type: 'JOIN_ERROR', error: 'Character not found.' });
           return;
         }
         // Evict any existing ghost/duplicate sessions for the same character
@@ -1123,7 +1123,7 @@ function handleMessage(client, data) {
       if (!canSpeak(client.role, char, lang.id)) {
         sendJson(client.ws, {
           type: 'ERROR',
-          error: 'Ваш персонаж не може говорити цією мовою.'
+          error: 'Your character cannot speak this language.'
         });
         return;
       }
@@ -1185,8 +1185,8 @@ function handleMessage(client, data) {
       client.whisperTargetCharacterId = targetChar ? targetChar.id : targetCharacterId;
 
       const targetName = targetPeer?.role === 'dm'
-        ? 'Майстер (ГМ)'
-        : (targetChar ? targetChar.name : 'Обраний гравець');
+        ? 'Game Master (GM)'
+        : (targetChar ? targetChar.name : 'Selected player');
 
       sendJson(client.ws, {
         type: 'SELF_WHISPER_UPDATED',
@@ -1224,14 +1224,14 @@ function handleMessage(client, data) {
       if (isWhisper) {
         const wPeer = wClientId ? clients.get(wClientId) : null;
         const wChar = wCharId ? getCharacterById(wCharId) : (wPeer ? getClientCharacter(wPeer) : null);
-        whisperTargetName = wPeer?.role === 'dm' ? 'Майстер (ГМ)' : (wChar ? wChar.name : 'Співрозмовник');
+        whisperTargetName = wPeer?.role === 'dm' ? 'Game Master (GM)' : (wChar ? wChar.name : 'Recipient');
       }
 
       const msg = {
         id: crypto.randomUUID(),
         senderClientId: client.id,
         senderCharacterId: char ? char.id : null,
-        senderName: client.role === 'dm' ? 'Майстер (ГМ)' : (char ? char.name : 'Гравець'),
+        senderName: client.role === 'dm' ? 'Game Master (GM)' : (char ? char.name : 'Player'),
         senderIcon: client.role === 'dm' ? '♔' : (char ? char.icon : '❖'),
         senderColor: client.role === 'dm' ? '#c89d54' : (char ? char.avatarColor : '#6366f1'),
         languageId: langId,
@@ -1300,7 +1300,7 @@ function handleMessage(client, data) {
       if (!allowed) return;
 
       msg.translatedForParty = true;
-      msg.translatedBy = client.role === 'dm' ? 'Майстер (ГМ)' : (char ? char.name : 'Гравець');
+      msg.translatedBy = client.role === 'dm' ? 'Game Master (GM)' : (char ? char.name : 'Player');
       saveState();
 
       for (const recipient of clients.values()) {
@@ -1392,7 +1392,7 @@ function handleMessage(client, data) {
           } else {
             sendJson(client.ws, {
               type: 'ERROR',
-              error: `${targetChar.name} не знає мову «${finalLang.name}» для відповіді.`
+              error: `${targetChar.name} does not know "${finalLang.name}" to reply.`
             });
           }
         }
@@ -1479,7 +1479,7 @@ function handleMessage(client, data) {
         if (state.languages.length >= MAX_LANGUAGES) {
           sendJson(client.ws, {
             type: 'ERROR',
-            error: `Досягнуто ліміт мов у кампанії (${MAX_LANGUAGES}).`
+            error: `Campaign language limit reached (${MAX_LANGUAGES}).`
           });
           return;
         }
@@ -1570,7 +1570,7 @@ function handleMessage(client, data) {
       state.characters.push({
         id,
         name,
-        title: String(payload.title || 'Авантюрист').trim(),
+        title: String(payload.title || 'Adventurer').trim(),
         icon: sanitizeGlyph(payload.icon, id, '❖'),
         avatarColor: payload.avatarColor || '#38bdf8',
         languages: knownLangs,
@@ -1598,12 +1598,12 @@ function handleMessage(client, data) {
       if (!client.joined || client.role !== 'dm') return;
       const snap = data.snapshot;
       if (!snap || !Array.isArray(snap.languages) || !Array.isArray(snap.characters)) {
-        sendJson(client.ws, { type: 'ERROR', error: 'Некоректний формат резервної копії.' });
+        sendJson(client.ws, { type: 'ERROR', error: 'Invalid backup file format.' });
         return;
       }
 
       if (!snap.languages.some((l) => l && l.id === 'common')) {
-        sendJson(client.ws, { type: 'ERROR', error: 'У резервній копії відсутня базова мова Загальна (common).' });
+        sendJson(client.ws, { type: 'ERROR', error: 'Backup is missing the base Common language (common).' });
         return;
       }
 

@@ -49,7 +49,7 @@ const DEFAULT_GLYPHS = {
 
 const DEFAULT_COMMON_LANGUAGE = {
   id: 'common',
-  name: 'Загальна',
+  name: 'Common',
   category: 'standard',
   color: '#e2e8f0',
   icon: '◈',
@@ -165,7 +165,7 @@ function normalizeState(raw) {
     languageIds.add(id);
     languages.push({
       id,
-      name: safeText(lang.name, 'Мова', MAX_NAME),
+      name: safeText(lang.name, 'Language', MAX_NAME),
       category: CATEGORIES.has(lang.category) ? lang.category : 'feria',
       color: safeColor(lang.color, '#c084fc'),
       icon: sanitizeGlyph(lang.icon, id, '✦'),
@@ -189,7 +189,7 @@ function normalizeState(raw) {
     if (!known.includes('common')) known.unshift('common');
     characters.push({
       id,
-      name: safeText(char.name, 'Авантюрист', MAX_NAME),
+      name: safeText(char.name, 'Adventurer', MAX_NAME),
       title: safeText(char.title, '', MAX_TITLE),
       icon: sanitizeGlyph(char.icon, id, '❖'),
       avatarColor: safeColor(char.avatarColor, '#6366f1'),
@@ -217,7 +217,7 @@ function normalizeState(raw) {
       id,
       senderClientId: safeId(msg.senderClientId),
       senderCharacterId: safeId(msg.senderCharacterId),
-      senderName: safeText(msg.senderName, 'Гравець', MAX_NAME),
+      senderName: safeText(msg.senderName, 'Player', MAX_NAME),
       senderIcon: sanitizeGlyph(msg.senderIcon, msg.senderCharacterId, msg.senderCharacterId ? '❖' : '♔'),
       senderColor: safeColor(msg.senderColor, msg.senderCharacterId ? '#6366f1' : '#c89d54'),
       languageId: languageIds.has(msg.languageId) ? msg.languageId : 'common',

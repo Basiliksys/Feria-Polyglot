@@ -1,6 +1,6 @@
 /**
  * PolyglotAudioEngine — manages Web Audio API AudioWorklet chains (vocoder gibberish +
- * smart noise gate), local mic gating for WebRTC, self-monitoring ("Тест голосу"),
+ * smart noise gate), local mic gating for WebRTC, self-monitoring ("Self-Monitor"),
  * DM gibberish preview mode, and WebSocket PCM audio relay fallback.
  */
 class PolyglotAudioEngine {
@@ -939,7 +939,7 @@ class PolyglotAudioEngine {
     }
 
     // Preview the same voice the other players will hear: take the tap after
-    // the VAD gate, not the raw microphone, so "Тест голосу" respects the same
+    // the VAD gate, not the raw microphone, so "Self-Monitor" respects the same
     // noise gate in both gibberish and atmospheric modes.
     const monitoredStream = this.gatedLocalStream || this.rawLocalStream;
     const mode = this.resolveSelfMonitorMode();

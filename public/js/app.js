@@ -647,7 +647,7 @@
 
       case 'ERROR':
         if (state.languageSelectionPending &&
-            msg.error === 'Ваш персонаж не може говорити цією мовою.') {
+            msg.error === 'Your character cannot speak this language.') {
           // The server rejected the optimistic choice; undo it so the user can
           // retry (otherwise the early return would swallow every retry).
           state.activeLanguageId = state.languageSelectionPending.previousId;
@@ -860,7 +860,7 @@
     // connection. Otherwise a peer that never establishes WebRTC (common
     // across restrictive NATs) is never a relay target, so no relay audio is
     // ever sent, relay availability is never detected, and the UI is stuck on
-    // "Перепідключення..." forever.
+    // "Reconnecting..." forever.
     if (window.PeerSession.shouldSendRelay(connState)) state.relayTargetIds.add(peerId);
     else {
       state.relayTargetIds.delete(peerId);
@@ -1315,7 +1315,7 @@
   };
 
   function updateActiveLanguageVisuals() {
-    const lang = getLanguage(state.activeLanguageId) || { id: 'common', name: 'Загальна', icon: '◈', color: '#c89d54', scriptStyle: 'common' };
+    const lang = getLanguage(state.activeLanguageId) || { id: 'common', name: 'Common', icon: '◈', color: '#c89d54', scriptStyle: 'common' };
     const displayLangName = langName(lang);
     const shell = $('appShell');
     const isForeign = lang.id !== 'common';
@@ -1478,7 +1478,7 @@
     const grid = $('peersGrid');
     grid.innerHTML = '';
 
-    const selfLang = getLanguage(state.activeLanguageId) || { id: 'common', name: 'Загальна', icon: '◈', color: '#e2e8f0' };
+    const selfLang = getLanguage(state.activeLanguageId) || { id: 'common', name: 'Common', icon: '◈', color: '#e2e8f0' };
     const selfCard = document.createElement('div');
     selfCard.className = 'peer-card self-card';
     selfCard.dataset.characterId = state.character?.id || '';

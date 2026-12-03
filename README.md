@@ -24,7 +24,7 @@
 ## Key Features
 
 1. **Zero-Latency Live Vocoder Scrambling (`AudioWorklet`)** — `PolyglotScramblerProcessor` resynthesizes unknown languages in real time using randomized lookback grains and formant-shifted vowel synthesis while preserving speaker cadence, emotion, and pauses.
-2. **Server-Side Runic Secrecy & Partial Deciphering** — `server.js` projects every chat message and handout per listener. Unknown languages appear as `Невідома мова` (`Unknown Language`) with deterministic rune substitution; the DM can reveal `0%` / `25%` / `50%` / `100%` of words per character or let fluent players click **Translate for Party**.
+2. **Server-Side Runic Secrecy & Partial Deciphering** — `server.js` projects every chat message and handout per listener. Unknown languages appear as `Unknown language` with deterministic rune substitution; the DM can reveal `0%` / `25%` / `50%` / `100%` of words per character or let fluent players click **Translate for Party**.
 3. **D&D 5e Language Mechanics** — Built-in support for *Comprehend Languages* (understand all, cannot speak) and *Tongues* (understand & speak all), 1-click **Dialogue Mode** (`DM_FORCE_DIALOGUE`), Ancient Handout Scrolls, and a live **Language Builder** with real-time DSP sliders.
 4. **Hybrid WebRTC P2P + Binary WebSocket Relay** — Uses `PerfectNegotiator` (with glare rollback), STUN + automatic **Cloudflare Realtime TURN** credentials (`/api/rtc-config`), and an `AudioWorklet`-based 24 kHz Int16 binary PCM fallback (`PolyglotRelayTapProcessor`) that takes over automatically within 5 seconds behind restrictive NATs.
 5. **Shared DSP Buses & Adaptive Noise Gate** — `DspBusRegistry` shares expensive scrambler/convolver chains across peers using the same mode/preset, while an adaptive noise gate with crest-factor impulse rejection suppresses keyboard/mouse clicks and preserves background-tab audio on Chromium/Edge.
@@ -69,7 +69,7 @@ npm start
 Open `http://localhost:3456` in your browser.
 - **Players:** click a character card (e.g., *Amenemhet-Kemi*, *Adrian Morvain*, *Liora*, *Jagatai Kara-Buran*) or open `http://localhost:3456/?char=liora`.
 - **DM (local passwordless mode):** use the seed PIN `1250` from `data/campaign-state.json`.
-- **Self-Test Solo:** join as DM and click **«Тест голосу»** (`Self-Monitor`) to preview both *Gibberish* and *Atmospheric* modes in your own headphones.
+- **Self-Test Solo:** join as DM and click **Self-Monitor** to preview both *Gibberish* and *Atmospheric* modes in your own headphones.
 
 ### 2. Windows 1-Click Launcher
 

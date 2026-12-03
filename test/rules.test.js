@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 
 const { translateToRunes, canUnderstand, canSpeak } = require('../server');
 
-const WORDS = 'альфа бета gamma дельта епсилон дзета ета theta'.split(' ');
+const WORDS = 'alpha beta gamma delta epsilon zeta eta theta'.split(' ');
 
 function revealedPositions(original, translated) {
   const source = original.split(' ');
@@ -14,13 +14,13 @@ function revealedPositions(original, translated) {
 }
 
 test('translateToRunes is deterministic and preserves layout', () => {
-  const text = 'Привіт, світ! 123';
+  const text = 'Hello, world! 123';
   const once = translateToRunes(text, 'runic', 0, 42);
   assert.equal(translateToRunes(text, 'runic', 0, 42), once);
   assert.notEqual(translateToRunes(text, 'runic', 0, 43), once);
   assert.equal(once.length, text.length);
-  assert.equal(once[6], ',');
-  assert.equal(once[7], ' ');
+  assert.equal(once[5], ',');
+  assert.equal(once[6], ' ');
   assert.equal(once.slice(-3).length, 3);
   assert.doesNotMatch(once.slice(-3), /[0-9]/);
   assert.equal(translateToRunes('', 'runic', 0, 1), '');

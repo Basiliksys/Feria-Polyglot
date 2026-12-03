@@ -31,6 +31,26 @@
     whisper: 'Secret whisper'
   };
 
+  const BUILTIN_LANG_UK = {
+    common: 'Загальна',
+    elvish: 'Ельфійська',
+    dwarvish: 'Дворфійська',
+    draconic: 'Драконяча',
+    infernal: 'Інфернальна',
+    abyssal: 'Абіссальна',
+    druidic: 'Друїдична',
+    primordial: 'Первинна',
+    deep_speech: 'Глибинна мова',
+    celestial: 'Небесна',
+    thieves_cant: 'Злодійський жаргон',
+    undercommon: 'Підземна загальна',
+    kiros_ancient: 'Давня мова Кіросу',
+    niman_cipher: 'Імперський Шифр Німану',
+    steppe_turs: 'Степова говірка Турсу',
+    unknown: 'Невідома мова',
+    whisper: 'Таємний шепіт'
+  };
+
   const DICTS = {
     en: {
       page_title: 'Feria Polyglot — Codex of Tongues',
@@ -473,8 +493,13 @@
   function langName(langOrId, fallbackName) {
     const id = typeof langOrId === 'string' ? langOrId : langOrId?.id;
     const rawName = typeof langOrId === 'object' && langOrId ? langOrId.name : fallbackName;
-    if (currentLang === 'en' && id && Object.prototype.hasOwnProperty.call(BUILTIN_LANG_EN, id)) {
-      return BUILTIN_LANG_EN[id];
+    if (id) {
+      if (currentLang === 'uk' && Object.prototype.hasOwnProperty.call(BUILTIN_LANG_UK, id)) {
+        return BUILTIN_LANG_UK[id];
+      }
+      if (currentLang === 'en' && Object.prototype.hasOwnProperty.call(BUILTIN_LANG_EN, id)) {
+        return BUILTIN_LANG_EN[id];
+      }
     }
     return rawName || (id && BUILTIN_LANG_EN[id]) || '';
   }
@@ -507,6 +532,7 @@
   return {
     LS_KEY,
     BUILTIN_LANG_EN,
+    BUILTIN_LANG_UK,
     DICTS,
     getLang,
     setLang,

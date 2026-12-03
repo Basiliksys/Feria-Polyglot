@@ -3,25 +3,25 @@ chcp 65001 >nul
 cd /d "%~dp0"
 
 if not exist "node_modules" (
-  echo Встановлення залежностей npm...
+  echo Installing npm dependencies...
   call npm install
 )
 
 :menu
 cls
 echo ========================================================
-echo    Feria Polyglot — Сервер мовної механіки D^&D
+echo    Feria Polyglot — D^&D Language Voice Server
 echo ========================================================
 echo.
-echo   [1] Локальний запуск (http://localhost:3456)
-echo       Для тестування або гри через Radmin VPN / LAN
+echo   [1] Local launch (http://localhost:3456)
+echo       For local testing or playing over Radmin VPN / LAN
 echo.
-echo   [2] Запуск із публічним HTTPS-посиланням (Тунель)
-echo       Для гри з друзями по інтернету (мікрофон працює одразу)
+echo   [2] Launch with public HTTPS link (Tunnel)
+echo       For playing with friends online (microphone works out of the box)
 echo.
-echo   [3] Вийти
+echo   [3] Exit
 echo.
-set /p choice="Оберіть режим [1-3]: "
+set /p choice="Select mode [1-3]: "
 
 if "%choice%"=="1" goto local
 if "%choice%"=="2" goto tunnel
@@ -30,9 +30,9 @@ goto menu
 
 :local
 echo.
-echo Запуск локального сервера на http://localhost:3456 ...
-echo Щоб протестувати без друзів, відкрийте у браузері http://localhost:3456
-echo PIN Майстра за замовчуванням: 1250
+echo Starting local server on http://localhost:3456 ...
+echo To test solo, open http://localhost:3456 in your browser
+echo Default GM PIN: 1250
 echo.
 start "" "http://localhost:3456"
 node server.js
@@ -41,20 +41,20 @@ goto :eof
 
 :tunnel
 echo.
-echo Запуск локального сервера у фоні...
+echo Starting local server in background...
 start "Feria Polyglot Server" cmd /k "cd /d "%~dp0" && node server.js"
 timeout /t 2 /nobreak >nul
 start "" "http://localhost:3456"
 
 where cloudflared >nul 2>&1
 if %errorlevel%==0 (
-  echo Виявлено cloudflared! Створення захищеного HTTPS-тунелю...
-  echo Скопіюйте посилання вигляду https://....trycloudflare.com і надішліть гравцям.
+  echo Found cloudflared! Creating secure HTTPS tunnel...
+  echo Copy the https://....trycloudflare.com link and share it with players.
   cloudflared tunnel --url http://localhost:3456
 ) else (
-  echo Запуск безкоштовного HTTPS-тунелю через localtunnel...
-  echo Скопіюйте отриманий https://...loca.lt URL і надішліть гравцям.
-  echo Якщо localtunnel попросить пароль при першому вході — це ваш публічний IP ^(https://loca.lt/mytunnelpassword^).
+  echo Starting free HTTPS tunnel via localtunnel...
+  echo Copy the generated https://...loca.lt URL and share it with players.
+  echo If localtunnel asks for a password on first visit, enter your public IP ^(https://loca.lt/mytunnelpassword^).
   npx --yes localtunnel --port 3456
 )
 pause
