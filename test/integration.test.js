@@ -67,8 +67,17 @@ async function startServer(env) {
       UPSTASH_REDIS_REST_URL: '',
       UPSTASH_REDIS_REST_TOKEN: '',
       STATE_KEY: '',
+      TURN_URL: '',
+      TURN_URLS: '',
+      TURN_USERNAME: '',
+      TURN_CREDENTIAL: '',
+      TURN_SHARED_SECRET: '',
+      STUN_URLS: '',
       CF_TURN_KEY_ID: '',
       CF_TURN_API_TOKEN: '',
+      CLOUDFLARE_TURN_KEY_ID: '',
+      CLOUDFLARE_TURN_API_TOKEN: '',
+      CF_TURN_API_URL: '',
       ...env
     },
     stdio: ['ignore', 'pipe', 'pipe']
