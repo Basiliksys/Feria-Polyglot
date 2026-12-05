@@ -11,7 +11,7 @@ This file is the single quick-entry reference for the **Feria Polyglot** (`Feria
   - **Backend:** Node.js (`>=18`, pinned to Node `22` on Render), CommonJS (`server.js`), Express `^4.21.2`, `ws` `^8.18.0`. No other npm dependencies exist and none should be added unnecessarily.
   - **Frontend:** Vanilla JS without a bundler — classic IIFE modules (`public/js/*.js`), `AudioWorklet` (`scrambler-worklet.js`), WebRTC P2P + binary WebSocket PCM relay.
   - **Persistence:** Upstash Redis REST API (in production/Render with no persistent disk) with a local fallback/cache (`data/runtime-state.json` in KV mode, `data/campaign-state.json` as seed).
-  - **Tests:** Built-in `node --test` (`npm test` — 87 tests in `test/*.test.js`).
+  - **Tests:** Built-in `node --test` (`npm test` — 88 tests in `test/*.test.js`).
 
 ---
 
@@ -25,7 +25,7 @@ This file is the single quick-entry reference for the **Feria Polyglot** (`Feria
 | `validation.js` | `validateWsMessage()` for all 23 WS message types, payload limit checks, `RateLimiter` (token bucket for `chat`, `mutation`, `speaking`, `relay`, `signaling`, `pin`). |
 | `dsp-presets.js` | `LEGACY_DSP_PRESETS` and `NATURAL_DSP_PRESETS`: automatically upgrades legacy harsh presets on load without overwriting GM customizations. |
 | `render.yaml` | Render Blueprint: 1 web instance (`numInstances: 1`), `region: frankfurt`, `npm ci && npm test`, `/api/health`, env vars (`FERIA_DM_PIN`, `UPSTASH_REDIS_*`, `CF_TURN_*`). |
-| `data/campaign-state.json` | Git-tracked campaign seed (15 languages, 4 characters: `amenemhet`, `adrian`, `liora`, `jagatai`). **Never overwritten** in Upstash mode. |
+| `data/campaign-state.json` | Git-tracked campaign seed (16 languages, 8 characters: `amenemhet`, `adrian`, `liora`, `jagatai`, `vespera`, `roboute`, `garrett`, `dwalin`). **Never overwritten** in Upstash mode. |
 | `data/runtime-state.json` | Local state cache in KV mode (in `.gitignore`). |
 
 ### Client (`public/`)
@@ -38,7 +38,7 @@ This file is the single quick-entry reference for the **Feria Polyglot** (`Feria
 | `public/js/peer-session.js` | UMD module of pure WebRTC/session logic: `reconcilePeers`, `TransportStateMachine`, `PerfectNegotiator`, `shouldSendRelay`, `shouldPlayRelay`, `shouldSendSpeakingUpdate`, `capIceQueue`. |
 | `public/js/scrambler-worklet.js` | Two `AudioWorkletProcessor` classes: `PolyglotScramblerProcessor` (randomized grains, formant vowel synthesis, soft consonant breath `burstEnv = 0.4`, bypass outside gibberish) and `PolyglotRelayTapProcessor` (zero-copy Int16 PCM transfer from audio stream). |
 | `public/js/audio-engine.js` | `PolyglotAudioEngine`: mic chain (`HP 75Hz -> LP 12kHz -> DynamicsCompressorNode -> 1.25x makeup -> AnalyserNode -> localGateGain -> localDest` + `relayTap`), `DspBusRegistry`, `relaySources` migration in `attachPeerStream`, adaptive `noiseFloor` (`0.0045` cap), anti-Edge `ensureKeepAliveAudio()` + `ensureRunning()`. |
-| `public/js/i18n.js` | UMD bilingual UI module (`EN / UK`, defaults to `en`, persisted in `localStorage` `feria_ui_lang`): `DICTS`, `BUILTIN_LANG_EN`, `BUILTIN_LANG_UK` for the 15 built-in languages, `t()`, `langName()`, `applyDom()`. |
+| `public/js/i18n.js` | UMD bilingual UI module (`EN / UK`, defaults to `en`, persisted in `localStorage` `feria_ui_lang`): `DICTS`, `BUILTIN_LANG_EN`, `BUILTIN_LANG_UK` for the 16 built-in languages, `t()`, `langName()`, `applyDom()`. |
 | `public/js/app.js` | UI rendering (via `FeriaI18n`), WebSocket client + auto-reconnect, `/api/rtc-config` loading before join, `watchServerBuild()` (auto-reload on new `buildId`), `RTCPeerConnection` orchestration via `TransportStateMachine` and `PerfectNegotiator`, `localStorage` persistence. |
 
 ### Tests (`test/`)
@@ -62,7 +62,7 @@ This file is the single quick-entry reference for the **Feria Polyglot** (`Feria
    - Before joining, the client fetches `GET /api/rtc-config` (Google/Cloudflare STUN + Cloudflare TURN or OpenRelay fallback).
    - All `RTCPeerConnection` instances are created synchronously in `setupPeerConnection` under `PerfectNegotiator` (politeness by string comparison `state.clientId > peerId`).
    - While not `connected`, the client keeps `relayTargetIds` open (`shouldSendRelay(connState)`).
-   - When WebSocket is open, `transport.relayAvailable = true`; if direct connection does not establish within `fallbackMs = 5000` ms, `TransportStateMachine` enters `RELAY` and probes `restartIce()` every `6s..30s` without interrupting relay audio.
+   - When WebSocket is open, `transport.relayAvailable = true`; if direct connection does not establish within `fallbackMs = 6000` ms, `TransportStateMachine` enters `RELAY` and probes `restartIce()` with staggered politeness backoff (`8s` impolite / `15s` polite, up to `120s`) without interrupting relay audio. Transient `disconnected` ICE states get a `4000 ms` grace period before failing over to relay, and `directAttempts` only resets after `stableDirectMs = 60000` ms of continuous direct connection.
 3. **Playback & Receiver DSP (`PolyglotAudioEngine`):**
    - Shared DSP buses (`DspBusRegistry`) are keyed by `mode|JSON(preset)`: all peers speaking the same unknown language share one `PolyglotScramblerProcessor` and `ConvolverNode`.
    - When switching from relay to direct audio (`isPcConnected`), `stopRelayPlayback(peerId)` is called **only after** ICE connects (never on `ontrack` alone).
@@ -78,8 +78,8 @@ This file is the single quick-entry reference for the **Feria Polyglot** (`Feria
    `ontrack` fires immediately after SDP application. `state.remoteTrackPeers` tracks track presence, while `state.directAudioPeers` and `audioEngine.stopRelayPlayback(peerId)` are called **only** when `isPcConnected(pc)` (`connected` / `completed`). Otherwise peers behind NAT without a direct path lose relay audio.
 2. **Reset `ignoreOffer` after WebRTC glare.**
    In `PerfectNegotiator.onRemoteDescription`, receiving an `answer` **must** reset `this.ignoreOffer = false`. Without this, the `impolite` side rejects peer ICE candidates forever after a glare collision.
-3. **`RECONNECTING` must not block relay.**
-   In `TransportStateMachine`, `RECONNECTING` keeps `probing = false`, and when WS is open `relayAvailable` must be `true` so peers never get stuck in "Reconnecting...".
+3. **`RECONNECTING` must not block relay & anti-flapping backoff.**
+   In `TransportStateMachine`, `RECONNECTING` keeps `probing = false`, and when WS is open `relayAvailable` must be `true` so peers never get stuck in "Reconnecting...". `noteDirectConnected()` preserves `directAttempts` until `stableDirectMs` (60 s) elapses before a failure, transient `disconnected` states wait 4 s before failing over, and automatic `restartIce()` skips already-connected PCs (`!force && isPcConnected(pc)`).
 4. **Smooth `relaySources` transfer in `attachPeerStream`.**
    Recreating `RTCPeerConnection` must not destroy active relay buffers (`cleanupPeerConnection(..., { keepTransport: true })`, preserving `relaySources` and `nextRelayTime` in `attachPeerStream`).
 5. **Background Tabs & Microsoft Edge (`SilentSinkSuspender` / `Sleeping Tabs`).**
@@ -137,7 +137,7 @@ $env:NODE_ENV='production'; $env:CF_TURN_KEY_ID='test'; $env:CF_TURN_API_TOKEN='
 npm start
 ```
 
-Expected result after changes: **all 87/87 tests** in `npm test` must pass (`fail 0`).
+Expected result after changes: **all 88/88 tests** in `npm test` must pass (`fail 0`).
 
 ---
 

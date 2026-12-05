@@ -222,6 +222,34 @@ test('transport state does not downgrade a healthy direct connection', () => {
   assert.equal(sm.canSendRelay, true);
 });
 
+test('transport state keeps backoff growing when direct connection flaps', () => {
+  const sm = new TransportStateMachine({
+    fallbackMs: 1000,
+    baseBackoffMs: 500,
+    maxBackoffMs: 4000,
+    stableDirectMs: 60000
+  });
+  sm.reset(0);
+  sm.noteRelayAvailable(100); // directAttempts = 1 -> nextAttemptAt = 600
+
+  // Brief direct connection (< stableDirectMs) followed by failure must NOT reset backoff.
+  sm.noteDirectConnected(700);
+  sm.noteDirectFailure(5000);
+  assert.equal(sm.directAttempts, 2);
+  assert.equal(sm.nextAttemptAt, 6000); // 5000 + 1000
+
+  sm.noteDirectConnected(6500);
+  sm.noteDirectFailure(10000);
+  assert.equal(sm.directAttempts, 3);
+  assert.equal(sm.nextAttemptAt, 12000); // 10000 + 2000
+
+  // Staying connected >= stableDirectMs resets backoff back to baseBackoffMs.
+  sm.noteDirectConnected(12500);
+  sm.noteDirectFailure(72500);
+  assert.equal(sm.directAttempts, 1);
+  assert.equal(sm.nextAttemptAt, 73000); // 72500 + 500
+});
+
 // ---- Fake RTCPeerConnection for negotiation tests ----
 class FakePc {
   constructor(state = 'stable') {

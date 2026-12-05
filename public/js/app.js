@@ -882,8 +882,12 @@
   function getTransport(peerId) {
     let transport = state.transports.get(peerId);
     if (!transport) {
+      const polite = Boolean(state.clientId && state.clientId > peerId);
       transport = new window.PeerSession.TransportStateMachine({
-        fallbackMs: 5000, baseBackoffMs: 6000, maxBackoffMs: 30000
+        fallbackMs: 6000,
+        baseBackoffMs: polite ? 15000 : 8000,
+        maxBackoffMs: 120000,
+        stableDirectMs: 60000
       });
       transport.reset(Date.now());
       state.transports.set(peerId, transport);
@@ -1045,22 +1049,42 @@
     }
     state.peerSenders.set(peerId, sender);
 
+    const clearDisconnectTimer = () => {
+      const timer = state.peerConnTimers.get(peerId);
+      if (timer) {
+        clearTimeout(timer);
+        state.peerConnTimers.delete(peerId);
+      }
+    };
+
+    const failOverToRelay = () => {
+      if (!isCurrent(pc) || isPcConnected(pc)) return;
+      clearDisconnectTimer();
+      state.directAudioPeers.delete(peerId);
+      if (state.ws && state.ws.readyState === WebSocket.OPEN) {
+        transport.relayAvailable = true;
+      }
+      transport.noteDirectFailure(Date.now());
+      setPeerConnState(peerId, transport.canSendRelay ? 'relay' : 'reconnecting');
+    };
+
     const checkConnection = () => {
       if (!isCurrent(pc)) return;
       const cState = pc.connectionState;
       const iState = pc.iceConnectionState;
       if (isPcConnected(pc)) {
+        clearDisconnectTimer();
         audioEngine.stopRelayPlayback(peerId);
         state.directAudioPeers.add(peerId);
         transport.noteDirectConnected(Date.now());
         setPeerConnState(peerId, 'connected');
-      } else if (cState === 'failed' || iState === 'failed' || cState === 'disconnected' || cState === 'closed') {
-        state.directAudioPeers.delete(peerId);
-        if (state.ws && state.ws.readyState === WebSocket.OPEN) {
-          transport.relayAvailable = true;
+      } else if (cState === 'failed' || iState === 'failed' || cState === 'closed') {
+        failOverToRelay();
+      } else if (cState === 'disconnected' || iState === 'disconnected') {
+        // Give ICE 4s to self-recover from transient packet loss before failing over.
+        if (!state.peerConnTimers.has(peerId)) {
+          state.peerConnTimers.set(peerId, setTimeout(failOverToRelay, 4000));
         }
-        transport.noteDirectFailure(Date.now());
-        setPeerConnState(peerId, transport.canSendRelay ? 'relay' : 'reconnecting');
       }
     };
     pc.onconnectionstatechange = checkConnection;
@@ -1202,9 +1226,17 @@
     state.peerSenders.delete(peerId);
   }
 
-  async function restartIce(peerId) {
-    state.directAudioPeers.delete(peerId);
+  async function restartIce(peerId, { force = false } = {}) {
     const pc = state.peerConnections.get(peerId);
+    if (!force && pc && isPcConnected(pc)) {
+      state.pendingIceRestart.delete(peerId);
+      audioEngine.stopRelayPlayback(peerId);
+      state.directAudioPeers.add(peerId);
+      getTransport(peerId).noteDirectConnected(Date.now());
+      setPeerConnState(peerId, 'connected');
+      return;
+    }
+    state.directAudioPeers.delete(peerId);
     if (pc && pc.signalingState !== 'closed') {
       state.pendingIceRestart.add(peerId);
       try {
@@ -1226,7 +1258,7 @@
     showToast(t('peer_reconnect_toast'));
     getTransport(peerId).manualReconnect(Date.now());
     try {
-      await restartIce(peerId);
+      await restartIce(peerId, { force: true });
     } catch (err) {
       console.error('[webrtc] manual reconnect failed:', err);
       setPeerConnState(peerId, 'failed');
@@ -1241,11 +1273,14 @@
     for (const [peerId, transport] of state.transports) {
       if (!state.peers.has(peerId)) continue;
       const pendingPc = state.peerConnections.get(peerId);
-      if (state.pendingIceRestart.has(peerId) && pendingPc &&
-          pendingPc.signalingState === 'stable') {
-        getNegotiator(peerId).onNegotiationNeeded(pendingPc).then((sent) => {
-          if (sent) state.pendingIceRestart.delete(peerId);
-        }).catch(() => {});
+      if (state.pendingIceRestart.has(peerId) && pendingPc) {
+        if (isPcConnected(pendingPc)) {
+          state.pendingIceRestart.delete(peerId);
+        } else if (pendingPc.signalingState === 'stable') {
+          getNegotiator(peerId).onNegotiationNeeded(pendingPc).then((sent) => {
+            if (sent) state.pendingIceRestart.delete(peerId);
+          }).catch(() => {});
+        }
       }
       if (state.ws && state.ws.readyState === WebSocket.OPEN) {
         transport.relayAvailable = true;

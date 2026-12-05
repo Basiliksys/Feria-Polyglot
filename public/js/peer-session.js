@@ -134,6 +134,7 @@
       this.fallbackMs = Number(options.fallbackMs) || 12000;
       this.baseBackoffMs = Number(options.baseBackoffMs) || 1000;
       this.maxBackoffMs = Number(options.maxBackoffMs) || 30000;
+      this.stableDirectMs = Number(options.stableDirectMs) || 60000;
       this.reset(0);
     }
 
@@ -147,6 +148,7 @@
       this.probing = false;
       this.startedAt = nowMs;
       this.nextAttemptAt = Infinity;
+      this.lastDirectAt = -Infinity;
     }
 
     get canSendRelay() {
@@ -156,7 +158,8 @@
     noteDirectConnected(nowMs) {
       this.state = TRANSPORT_STATE.DIRECT;
       this.probing = false;
-      this.directAttempts = 0;
+      // Preserve directAttempts until the connection stays healthy for
+      // stableDirectMs so flapping links back off exponentially.
       this.nextAttemptAt = Infinity;
       this.lastDirectAt = nowMs;
     }
@@ -175,6 +178,11 @@
 
     noteDirectFailure(nowMs) {
       this.probing = false;
+      if (this.state === TRANSPORT_STATE.DIRECT &&
+          Number.isFinite(this.lastDirectAt) &&
+          (nowMs - this.lastDirectAt >= this.stableDirectMs)) {
+        this.directAttempts = 0;
+      }
       if (this.relayAvailable) {
         this.enterRelay(nowMs);
       } else {
