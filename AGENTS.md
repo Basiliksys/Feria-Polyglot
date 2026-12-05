@@ -92,7 +92,7 @@ This file is the single quick-entry reference for the **Feria Polyglot** (`Feria
    - `CampaignStore.kvCommand` sends a flat JSON array `["SET", key, value]` (not nested `[[...]]`, which returns HTTP 400 from Upstash).
    - The server is strictly designed for **1 instance** (`clients` registry and WebRTC signaling live in RAM).
 8. **Test isolation under Render environment.**
-   During Render builds `NODE_ENV=production` and `CF_TURN_*` are set. Therefore `localEnv()` in `test/security-hardening.test.js` explicitly sets `NODE_ENV: 'test'` and clears `CF_TURN_*` to `''` (otherwise local lobby and default OpenRelay tests fail).
+   During Render builds `NODE_ENV=production`, `UPSTASH_REDIS_*`, and `CF_TURN_*` are set. Therefore `localEnv()` in `test/security-hardening.test.js` and `startServer()` in `test/integration.test.js` explicitly clear `UPSTASH_REDIS_*`, `STATE_KEY`, and `CF_TURN_*` to `''` before applying test overrides (otherwise tests hit live Upstash/Cloudflare or fail local lobby checks).
 9. **Coupled config checks in tests.**
    `test/deployment-config.test.js` checks `render.yaml` structure (including `branch: render-hardening`), required keywords in `README.md`, and `<script>` tags in `public/index.html`. Update the test when changing them.
 10. **Live Language Create/Update/Delete (`DM_CREATE_LANGUAGE` / `DM_UPDATE_LANGUAGE` / `DM_DELETE_LANGUAGE`).**
@@ -131,7 +131,7 @@ node --check public/js/peer-session.js
 node --check public/js/scrambler-worklet.js
 
 # Full test suite (simulating Render production environment)
-$env:NODE_ENV='production'; $env:CF_TURN_KEY_ID='test'; $env:CF_TURN_API_TOKEN='test'; npm test
+$env:NODE_ENV='production'; $env:FERIA_DM_PIN='9999'; $env:UPSTASH_REDIS_REST_URL='https://fake.upstash.io'; $env:UPSTASH_REDIS_REST_TOKEN='fake-tok'; $env:CF_TURN_KEY_ID='fake-id'; $env:CF_TURN_API_TOKEN='fake-cf-tok'; npm test
 
 # Local start
 npm start

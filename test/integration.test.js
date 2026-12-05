@@ -62,7 +62,15 @@ async function startFakeKv() {
 async function startServer(env) {
   const child = spawn(process.execPath, ['server.js'], {
     cwd: ROOT,
-    env: { ...process.env, ...env },
+    env: {
+      ...process.env,
+      UPSTASH_REDIS_REST_URL: '',
+      UPSTASH_REDIS_REST_TOKEN: '',
+      STATE_KEY: '',
+      CF_TURN_KEY_ID: '',
+      CF_TURN_API_TOKEN: '',
+      ...env
+    },
     stdio: ['ignore', 'pipe', 'pipe']
   });
   let output = '';
