@@ -216,6 +216,19 @@ const NATURAL_DSP_PRESETS = {
     "filterFreq": 1800,
     "atmosphereMix": 0.14
   },
+  "gnomish": {
+    "grainSizeMs": 145,
+    "pitchRatio": 1.16,
+    "formantShiftHz": 220,
+    "subOctaveMix": 0,
+    "ringModHz": 0,
+    "ringModMix": 0,
+    "reverbMix": 0.16,
+    "chorusMix": 0.14,
+    "filterType": "highshelf",
+    "filterFreq": 2200,
+    "atmosphereMix": 0.16
+  },
   "draconic": {
     "grainSizeMs": 185,
     "pitchRatio": 0.88,

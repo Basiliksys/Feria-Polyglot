@@ -65,6 +65,27 @@
       }
     },
     {
+      "id": "gnomish",
+      "name": "Gnomish",
+      "category": "standard",
+      "color": "#38bdf8",
+      "icon": "⌖",
+      "scriptStyle": "runic",
+      "dspPreset": {
+        "grainSizeMs": 145,
+        "pitchRatio": 1.16,
+        "formantShiftHz": 220,
+        "subOctaveMix": 0,
+        "ringModHz": 0,
+        "ringModMix": 0,
+        "reverbMix": 0.16,
+        "chorusMix": 0.14,
+        "filterType": "highshelf",
+        "filterFreq": 2200,
+        "atmosphereMix": 0.16
+      }
+    },
+    {
       "id": "draconic",
       "name": "Draconic",
       "category": "exotic",
@@ -375,6 +396,61 @@
       "languages": [
         "common",
         "steppe_turs"
+      ],
+      "comprehendLanguages": false,
+      "tongues": false,
+      "forcedLanguage": null
+    },
+    {
+      "id": "vespera",
+      "name": "Vespera Valmor",
+      "title": "Bard / College of Glamour",
+      "icon": "♪",
+      "avatarColor": "#f43f5e",
+      "languages": [
+        "common"
+      ],
+      "comprehendLanguages": false,
+      "tongues": false,
+      "forcedLanguage": null
+    },
+    {
+      "id": "roboute",
+      "name": "Roboute Guilliman",
+      "title": "Monk / Way of the Astral Self",
+      "icon": "✦",
+      "avatarColor": "#38bdf8",
+      "languages": [
+        "common",
+        "elvish"
+      ],
+      "comprehendLanguages": false,
+      "tongues": false,
+      "forcedLanguage": null
+    },
+    {
+      "id": "garrett",
+      "name": "Garrett",
+      "title": "Fighter / Phantom Knight",
+      "icon": "☩",
+      "avatarColor": "#94a3b8",
+      "languages": [
+        "common",
+        "gnomish"
+      ],
+      "comprehendLanguages": false,
+      "tongues": false,
+      "forcedLanguage": null
+    },
+    {
+      "id": "dwalin",
+      "name": "Dwalin Lowbelly",
+      "title": "Fighter / Rune Knight",
+      "icon": "ᛟ",
+      "avatarColor": "#f59e0b",
+      "languages": [
+        "common",
+        "dwarvish"
       ],
       "comprehendLanguages": false,
       "tongues": false,

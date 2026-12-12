@@ -29,6 +29,7 @@ const DEFAULT_GLYPHS = {
   common: '◈',
   elvish: '❧',
   dwarvish: 'ᛏ',
+  gnomish: '⌖',
   draconic: 'Δ',
   infernal: 'Ψ',
   abyssal: '⸸',
@@ -44,7 +45,11 @@ const DEFAULT_GLYPHS = {
   amenemhet: '☽',
   adrian: '†',
   liora: 'ᛉ',
-  jagatai: 'ᚱ'
+  jagatai: 'ᚱ',
+  vespera: '♪',
+  roboute: '✦',
+  garrett: '☩',
+  dwalin: 'ᛟ'
 };
 
 const DEFAULT_COMMON_LANGUAGE = {
