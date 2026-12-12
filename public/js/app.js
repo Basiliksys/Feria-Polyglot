@@ -27,6 +27,7 @@
 
   const LS_KEYS = {
     NOISE_GATE: 'feria_noise_gate_pct',
+    AI_DENOISE: 'feria_ai_denoise',
     PEER_VOLUMES: 'feria_peer_volumes_v1',
     DM_BACKUP: 'feria_dm_backup_v1'
   };
@@ -799,22 +800,36 @@
     $('noiseGateSlider').value = String(clamped);
     $('noiseGateLabel').textContent = `${clamped}%`;
     $('micGateMarker').style.left = `${clamped}%`;
-    const threshold = clamped === 0 ? 0.0005 : 0.0005 + Math.pow(clamped / 100, 1.4) * 0.025;
+    const threshold = clamped === 0 ? 0.0005 : 0.001 + Math.pow(clamped / 100, 1.8) * 0.119;
     audioEngine.setNoiseGateThreshold(threshold);
     try { localStorage.setItem(LS_KEYS.NOISE_GATE, String(clamped)); } catch {}
   }
 
   function initNoiseGateFromStorage() {
-    let saved = 15;
+    let saved = 25;
     try {
       const raw = localStorage.getItem(LS_KEYS.NOISE_GATE);
       if (raw !== null) saved = Number(raw);
     } catch {}
     applyNoiseGatePct(saved);
+
+    let aiEnabled = true;
+    try {
+      const rawAi = localStorage.getItem(LS_KEYS.AI_DENOISE);
+      if (rawAi !== null) aiEnabled = rawAi === '1';
+    } catch {}
+    $('aiDenoiseToggle').checked = aiEnabled;
+    audioEngine.setAiDenoiseEnabled(aiEnabled);
   }
 
   $('noiseGateSlider').addEventListener('input', (e) => {
     applyNoiseGatePct(e.target.value);
+  });
+
+  $('aiDenoiseToggle').addEventListener('change', (e) => {
+    const enabled = !!e.target.checked;
+    audioEngine.setAiDenoiseEnabled(enabled);
+    try { localStorage.setItem(LS_KEYS.AI_DENOISE, enabled ? '1' : '0'); } catch {}
   });
 
   $('stopWhisperBtn').addEventListener('click', () => {

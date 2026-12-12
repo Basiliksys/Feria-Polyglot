@@ -336,3 +336,236 @@ class PolyglotRelayTapProcessor extends AudioWorkletProcessor {
 }
 
 registerProcessor('polyglot-relay-tap-processor', PolyglotRelayTapProcessor);
+
+/**
+ * PolyglotNoiseGateProcessor — real-time microphone noise gate + optional RNNoise
+ * WASM denoiser running on the audio render thread (never throttled in background
+ * tabs). Combines a 25 ms lookahead ring buffer, spectral voice-vs-click
+ * discrimination, crest-factor impulse rejection, and adaptive noise floor.
+ */
+class PolyglotNoiseGateProcessor extends AudioWorkletProcessor {
+  static get parameterDescriptors() {
+    return [
+      { name: 'threshold', defaultValue: 0.012, minValue: 0.0005, maxValue: 0.15, automationRate: 'k-rate' },
+      { name: 'aiDenoise', defaultValue: 1, minValue: 0, maxValue: 1, automationRate: 'k-rate' },
+      { name: 'muted', defaultValue: 0, minValue: 0, maxValue: 1, automationRate: 'k-rate' }
+    ];
+  }
+
+  constructor() {
+    super();
+    this.lookaheadLen = Math.max(128, Math.round(sampleRate * 0.025));
+    this.lookaheadBuf = new Float32Array(this.lookaheadLen);
+    this.lookaheadIdx = 0;
+
+    // Spectral split filters: voice (140-2200 Hz) vs sharp click band (> 2800 Hz)
+    this.voiceHpAlpha = Math.exp(-2 * Math.PI * 140 / sampleRate);
+    this.voiceLpAlpha = 1 - Math.exp(-2 * Math.PI * 2200 / sampleRate);
+    this.clickHpAlpha = Math.exp(-2 * Math.PI * 2800 / sampleRate);
+    this.prevRaw = 0;
+    this.voiceHp = 0;
+    this.voiceBand = 0;
+    this.clickHp = 0;
+
+    this.attackCoeff = 1 - Math.exp(-1 / (sampleRate * 0.008));
+    this.releaseCoeff = 1 - Math.exp(-1 / (sampleRate * 0.11));
+
+    this.noiseFloor = 0.0015;
+    this.aboveFrames = 0;
+    this.holdSamplesLeft = 0;
+    this.gateOpen = false;
+    this.gateGain = 0;
+    this.telemetrySamples = 0;
+    this.telemetryInterval = Math.max(128, Math.round(sampleRate * 0.05));
+
+    // RNNoise WASM state (48 kHz, 480-sample frames = 10 ms)
+    this.rnFrameSize = 480;
+    this.rnInBuf = new Float32Array(this.rnFrameSize);
+    this.rnInPos = 0;
+    this.rnOutBuf = new Float32Array(this.rnFrameSize);
+    this.rnOutPos = 0;
+    this.lastVadProb = 0;
+    this.rnnoiseReady = false;
+    this.rnMod = null;
+    this.rnState = 0;
+    this.rnInPtr = 0;
+    this.rnOutPtr = 0;
+    this.rnInView = null;
+    this.rnOutView = null;
+
+    if (sampleRate === 48000 && typeof globalThis.createRNNWasmModuleSync === 'function') {
+      try {
+        const mod = globalThis.createRNNWasmModuleSync();
+        if (mod && typeof mod._rnnoise_create === 'function') {
+          this.rnMod = mod;
+          this.rnState = mod._rnnoise_create();
+          this.rnInPtr = mod._malloc(this.rnFrameSize * 4);
+          this.rnOutPtr = mod._malloc(this.rnFrameSize * 4);
+          this.rnInView = mod.HEAPF32.subarray(this.rnInPtr >> 2, (this.rnInPtr >> 2) + this.rnFrameSize);
+          this.rnOutView = mod.HEAPF32.subarray(this.rnOutPtr >> 2, (this.rnOutPtr >> 2) + this.rnFrameSize);
+          this.rnnoiseReady = true;
+        }
+      } catch {
+        this.rnnoiseReady = false;
+      }
+    }
+
+    this.destroyed = false;
+    this.port.onmessage = (event) => {
+      const data = event.data || {};
+      if (data.destroy === true) {
+        this.destroyed = true;
+        this.destroyRnnoise();
+      }
+    };
+  }
+
+  destroyRnnoise() {
+    if (!this.rnnoiseReady || !this.rnMod) return;
+    try {
+      if (this.rnInPtr) this.rnMod._free(this.rnInPtr);
+      if (this.rnOutPtr) this.rnMod._free(this.rnOutPtr);
+      if (this.rnState) this.rnMod._rnnoise_destroy(this.rnState);
+    } catch {}
+    this.rnnoiseReady = false;
+    this.rnMod = null;
+    this.rnState = 0;
+    this.rnInPtr = 0;
+    this.rnOutPtr = 0;
+    this.rnInView = null;
+    this.rnOutView = null;
+  }
+
+  process(inputs, outputs, parameters) {
+    if (this.destroyed) return false;
+    const output = outputs[0];
+    if (!output || !output[0]) return true;
+    const outCh0 = output[0];
+    const input = inputs[0] && inputs[0][0];
+
+    if (!input) {
+      for (let ch = 0; ch < output.length; ch++) output[ch].fill(0);
+      return true;
+    }
+
+    const n = input.length;
+    const threshold = parameters.threshold ? parameters.threshold[0] : 0.012;
+    const aiActive = this.rnnoiseReady && (parameters.aiDenoise ? parameters.aiDenoise[0] : 1) >= 0.5;
+    const isMuted = (parameters.muted ? parameters.muted[0] : 0) >= 0.5;
+
+    let rawSumSq = 0;
+    let postSumSq = 0;
+    let voiceSumSq = 0;
+    let clickSumSq = 0;
+    let peak = 0;
+
+    for (let i = 0; i < n; i++) {
+      const raw = input[i];
+      const absRaw = raw < 0 ? -raw : raw;
+      if (absRaw > peak) peak = absRaw;
+      rawSumSq += raw * raw;
+
+      // Classify raw signal into voice band (140-2200 Hz) and click band (> 2800 Hz)
+      const diff = raw - this.prevRaw;
+      this.prevRaw = raw;
+      this.voiceHp = this.voiceHpAlpha * (this.voiceHp + diff);
+      this.voiceBand += this.voiceLpAlpha * (this.voiceHp - this.voiceBand);
+      this.clickHp = this.clickHpAlpha * (this.clickHp + diff);
+      voiceSumSq += this.voiceBand * this.voiceBand;
+      clickSumSq += this.clickHp * this.clickHp;
+
+      let denoised = raw;
+      if (aiActive) {
+        this.rnInBuf[this.rnInPos++] = raw * 32768;
+        denoised = this.rnOutBuf[this.rnOutPos++];
+        if (this.rnInPos >= this.rnFrameSize) {
+          this.rnInView.set(this.rnInBuf);
+          this.lastVadProb = this.rnMod._rnnoise_process_frame(this.rnState, this.rnOutPtr, this.rnInPtr);
+          for (let k = 0; k < this.rnFrameSize; k++) {
+            this.rnOutBuf[k] = this.rnOutView[k] / 32768;
+          }
+          this.rnInPos = 0;
+          this.rnOutPos = 0;
+        }
+      }
+      postSumSq += denoised * denoised;
+
+      // Push denoised sample into lookahead buffer and read delayed sample
+      const delayed = this.lookaheadBuf[this.lookaheadIdx];
+      this.lookaheadBuf[this.lookaheadIdx] = denoised;
+      this.lookaheadIdx = (this.lookaheadIdx + 1) % this.lookaheadLen;
+
+      outCh0[i] = delayed;
+    }
+
+    const rawRms = Math.sqrt(rawSumSq / n);
+    const rms = aiActive ? Math.sqrt(postSumSq / n) : rawRms;
+    const voiceRms = Math.sqrt(voiceSumSq / n);
+    const clickRms = Math.sqrt(clickSumSq / n);
+    const crest = peak / Math.max(rawRms, 1e-6);
+
+    if (rms < this.noiseFloor) {
+      this.noiseFloor = this.noiseFloor * 0.85 + rms * 0.15;
+    } else if (!this.gateOpen) {
+      this.noiseFloor = Math.min(0.008, rms, this.noiseFloor * 1.002);
+    }
+
+    const openThreshold = Math.max(threshold, this.noiseFloor * 2.8);
+    const closeThreshold = Math.max(threshold * 0.5, this.noiseFloor * 1.6);
+    const effectiveThresh = this.gateOpen ? closeThreshold : openThreshold;
+
+    const isClickLike = aiActive
+      ? (crest > 9.5 && clickRms > voiceRms * 1.3)
+      : (crest > 8.5 || clickRms > voiceRms * 1.15);
+
+    const isVoiceFrame = !isMuted && !isClickLike && rms >= effectiveThresh && (
+      aiActive
+        ? this.lastVadProb >= (this.gateOpen ? 0.25 : 0.45)
+        : voiceRms >= effectiveThresh * 0.7
+    );
+
+    const minSustainedFrames = Math.max(2, Math.round((sampleRate * 0.045) / n));
+    if (isVoiceFrame) {
+      this.aboveFrames++;
+      if (this.gateOpen || this.aboveFrames >= minSustainedFrames) {
+        this.holdSamplesLeft = Math.round(sampleRate * 0.32);
+      }
+    } else {
+      this.aboveFrames = 0;
+    }
+
+    if (isMuted) {
+      this.holdSamplesLeft = 0;
+      this.aboveFrames = 0;
+    } else if (this.holdSamplesLeft > 0) {
+      this.holdSamplesLeft = Math.max(0, this.holdSamplesLeft - n);
+    }
+
+    this.gateOpen = !isMuted && this.holdSamplesLeft > 0;
+    const targetGain = this.gateOpen ? 1.0 : 0.0;
+    const coeff = targetGain > this.gateGain ? this.attackCoeff : this.releaseCoeff;
+
+    for (let i = 0; i < n; i++) {
+      this.gateGain += (targetGain - this.gateGain) * coeff;
+      const sample = outCh0[i] * this.gateGain;
+      outCh0[i] = sample;
+      for (let ch = 1; ch < output.length; ch++) {
+        output[ch][i] = sample;
+      }
+    }
+
+    this.telemetrySamples += n;
+    if (this.telemetrySamples >= this.telemetryInterval) {
+      this.telemetrySamples = 0;
+      this.port.postMessage({
+        gateOpen: this.gateOpen,
+        level: Math.min(1, rms * 8),
+        vadProb: this.lastVadProb
+      });
+    }
+
+    return true;
+  }
+}
+
+registerProcessor('polyglot-noise-gate-processor', PolyglotNoiseGateProcessor);

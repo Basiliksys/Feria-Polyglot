@@ -11,7 +11,7 @@ This file is the single quick-entry reference for the **Feria Polyglot** (`Feria
   - **Backend:** Node.js (`>=18`, pinned to Node `22` on Render), CommonJS (`server.js`), Express `^4.21.2`, `ws` `^8.18.0`. No other npm dependencies exist and none should be added unnecessarily.
   - **Frontend:** Vanilla JS without a bundler — classic IIFE modules (`public/js/*.js`), `AudioWorklet` (`scrambler-worklet.js`), WebRTC P2P + binary WebSocket PCM relay.
   - **Persistence:** Upstash Redis REST API (in production/Render with no persistent disk) with a local fallback/cache (`data/runtime-state.json` in KV mode, `data/campaign-state.json` as seed).
-  - **Tests:** Built-in `node --test` (`npm test` — 88 tests in `test/*.test.js`).
+  - **Tests:** Built-in `node --test` (`npm test` — 93 tests in `test/*.test.js`).
 
 ---
 
@@ -36,8 +36,9 @@ This file is the single quick-entry reference for the **Feria Polyglot** (`Feria
 | `public/js/audio-protocol.js` | UMD module (browser + `AudioWorklet` + Node): binary relay frame `v1` (`encodeRelayFrame`, `decodeRelayFrame`), `RelayPcmEncoder` (downsampling to `24000 Hz`, 20ms chunks of `480` samples, `800 ms` hold), `chunkRelayTargets` (max 8 IDs per frame). |
 | `public/js/dsp-bus-registry.js` | UMD module: ref-counted `DspBusRegistry` — shared DSP buses per `mode|preset` pair to avoid duplicating heavy `AudioWorkletNode` and `ConvolverNode` instances per peer. |
 | `public/js/peer-session.js` | UMD module of pure WebRTC/session logic: `reconcilePeers`, `TransportStateMachine`, `PerfectNegotiator`, `shouldSendRelay`, `shouldPlayRelay`, `shouldSendSpeakingUpdate`, `capIceQueue`. |
-| `public/js/scrambler-worklet.js` | Two `AudioWorkletProcessor` classes: `PolyglotScramblerProcessor` (randomized grains, formant vowel synthesis, soft consonant breath `burstEnv = 0.4`, bypass outside gibberish) and `PolyglotRelayTapProcessor` (zero-copy Int16 PCM transfer from audio stream). |
-| `public/js/audio-engine.js` | `PolyglotAudioEngine`: mic chain (`HP 75Hz -> LP 12kHz -> DynamicsCompressorNode -> 1.25x makeup -> AnalyserNode -> localGateGain -> localDest` + `relayTap`), `DspBusRegistry`, `relaySources` migration in `attachPeerStream`, adaptive `noiseFloor` (`0.0045` cap), anti-Edge `ensureKeepAliveAudio()` + `ensureRunning()`. |
+| `public/vendor/rnnoise-sync.js` | Vendored `@jitsi/rnnoise-wasm` synchronous Emscripten WASM module loaded in `AudioWorkletGlobalScope` for real-time neural noise/typing suppression (`createRNNWasmModuleSync`). |
+| `public/js/scrambler-worklet.js` | Three `AudioWorkletProcessor` classes: `PolyglotScramblerProcessor` (randomized grains, formant vowel synthesis, soft consonant breath `burstEnv = 0.4`, bypass outside gibberish), `PolyglotRelayTapProcessor` (zero-copy Int16 PCM transfer), and `PolyglotNoiseGateProcessor` (25 ms lookahead, spectral voice/click classifier, crest rejection, and optional RNNoise WASM denoiser). |
+| `public/js/audio-engine.js` | `PolyglotAudioEngine`: mic chain (`HP 100Hz -> LP 12kHz -> localGateWorklet -> DynamicsCompressorNode -> 1.25x makeup -> localDest` + `relayTap`), `DspBusRegistry`, `relaySources` migration in `attachPeerStream`, anti-Edge `ensureKeepAliveAudio()` + `ensureRunning()`. |
 | `public/js/i18n.js` | UMD bilingual UI module (`EN / UK`, defaults to `en`, persisted in `localStorage` `feria_ui_lang`): `DICTS`, `BUILTIN_LANG_EN`, `BUILTIN_LANG_UK` for the 16 built-in languages, `t()`, `langName()`, `applyDom()`. |
 | `public/js/app.js` | UI rendering (via `FeriaI18n`), WebSocket client + auto-reconnect, `/api/rtc-config` loading before join, `watchServerBuild()` (auto-reload on new `buildId`), `RTCPeerConnection` orchestration via `TransportStateMachine` and `PerfectNegotiator`, `localStorage` persistence. |
 
@@ -46,7 +47,7 @@ This file is the single quick-entry reference for the **Feria Polyglot** (`Feria
 - `test/i18n.test.js` — checks `en`/`uk` key parity in `public/js/i18n.js`, `t()` interpolation, and `langName()` localization for built-in vs custom languages.
 - `test/integration.test.js` — full lifecycle: runes/language hiding, whispers, oversized frame rejection, restart recovery from fake-KV, binary and legacy-JSON PCM relay.
 - `test/peer-session.test.js` — `reconcilePeers`, `TransportStateMachine`, `PerfectNegotiator` (including glare + ICE recovery after `answer`).
-- `test/audio-engine-bus.test.js`, `test/audio-protocol.test.js`, `test/dsp-bus-registry.test.js`, `test/relay-worklet.test.js` — DSP buses, gating, impulse clicks, binary codec/decoder, worklet.
+- `test/audio-engine-bus.test.js`, `test/audio-protocol.test.js`, `test/dsp-bus-registry.test.js`, `test/relay-worklet.test.js`, `test/noise-gate-worklet.test.js` — DSP buses, pre-compressor worklet gate + RNNoise WASM, impulse/click rejection, binary codec/decoder, worklets.
 - `test/state-store.test.js`, `test/validation.test.js`, `test/rules.test.js` — normalization, Upstash `kvCommand`, WS validation, and language access rules.
 
 ---
@@ -56,8 +57,8 @@ This file is the single quick-entry reference for the **Feria Polyglot** (`Feria
 ### A. Live Audio Stream (Outbound + Inbound)
 1. **Microphone Capture (`initLocalAudio` -> `audioEngine.setLocalStream`):**
    - `getUserMedia` runs with `echoCancellation: true`, `noiseSuppression: true`, `autoGainControl: false` (AGC is off because it boosts background noise during pauses).
-   - Chain: `MediaStreamSource -> HP (75 Hz) -> LP (12 kHz) -> DynamicsCompressor (-28 dB, ratio 3.5) -> MakeupGain (1.25) -> Analyser (fftSize 2048) + localGateGain -> localDest (for WebRTC) -> relayTap (AudioWorklet 24 kHz Int16)`.
-   - Noise gate thresholds in `localVadTimer` (every 20 ms): adaptive `noiseFloor` (capped at `0.0045`), open/close hysteresis, short click rejection via crest factor (`crest > 12`), `420 ms` hold window.
+   - Chain: `MediaStreamSource -> HP (100 Hz) -> LP (12 kHz) -> PolyglotNoiseGateProcessor (25 ms lookahead + spectral voice/click + RNNoise WASM) -> DynamicsCompressor (-28 dB, ratio 3.5) -> MakeupGain (1.25) -> localDest (for WebRTC) -> relayTap (AudioWorklet 24 kHz Int16)`.
+   - Noise gate runs on the real-time audio thread before compression: adaptive `noiseFloor` (capped at `0.008`), spectral voice (`140-2200 Hz`) vs click (`> 2800 Hz`) classifier, crest-factor rejection, `45 ms` sustained-voice attack, `320 ms` hold window, and optional RNNoise WASM `vadProb` gating.
 2. **Transport (Direct vs Relay):**
    - Before joining, the client fetches `GET /api/rtc-config` (Google/Cloudflare STUN + Cloudflare TURN or OpenRelay fallback).
    - All `RTCPeerConnection` instances are created synchronously in `setupPeerConnection` under `PerfectNegotiator` (politeness by string comparison `state.clientId > peerId`).
@@ -84,7 +85,7 @@ This file is the single quick-entry reference for the **Feria Polyglot** (`Feria
    Recreating `RTCPeerConnection` must not destroy active relay buffers (`cleanupPeerConnection(..., { keepTransport: true })`, preserving `relaySources` and `nextRelayTime` in `attachPeerStream`).
 5. **Background Tabs & Microsoft Edge (`SilentSinkSuspender` / `Sleeping Tabs`).**
    - `ensureKeepAliveAudio()` generates an infrasonic pilot (`18 Hz`, `gain = 0.00035`, `-69 dBFS`) into `MediaStreamDestination` and `ctx.destination`, attaches `<audio>` elements to `document.body`, and acquires Web Lock `'feria-polyglot-audio-active'`.
-   - In `localVadTimer`, when `document.hidden === true || tickDelta > 150`, the gate is held open (`gateHoldUntil = now + 2500`) so browser `setInterval` throttling (>= 1000 ms) does not close the noise gate (420 ms).
+   - Because the noise gate (`PolyglotNoiseGateProcessor`) runs on the audio render thread rather than main-thread `setInterval`, `document.hidden === true` no longer forces the gate open — clicks and typing remain suppressed even when players are in Foundry VTT or another tab.
    - `ensureRunning()` is called on `visibilitychange`, `focus`, `blur`, `PEER_SPEAKING_UPDATE`, and in the 1-second tick.
 6. **Dark-fantasy aesthetic without color emoji.**
    `sanitizeGlyph()` in `state-store.js` blocks `\p{Extended_Pictographic}`. Use only monochrome runic/symbolic glyphs (`◈❧ᛏΔΨ⸸ᛉ≈◉✦‡⊘Ѫ⌬ᚱ☽†♔❖`).
@@ -137,7 +138,7 @@ $env:NODE_ENV='production'; $env:FERIA_DM_PIN='9999'; $env:UPSTASH_REDIS_REST_UR
 npm start
 ```
 
-Expected result after changes: **all 88/88 tests** in `npm test` must pass (`fail 0`).
+Expected result after changes: **all 93/93 tests** in `npm test` must pass (`fail 0`).
 
 ---
 

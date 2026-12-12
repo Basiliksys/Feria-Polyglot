@@ -21,17 +21,14 @@ class PolyglotAudioEngine {
     this.localSource = null;
     this.localHpFilter = null;
     this.localLpFilter = null;
+    this.localGateWorklet = null;
     this.localCompressor = null;
     this.localMakeupGain = null;
-    this.localGateGain = null;
     this.silentMonitorGain = null;
     this.localDest = null;
-    this.localAnalyser = null;
     this.localVadTimer = null;
     this.localGateOpen = false;
-    this.gateHoldUntil = 0;
-    this.noiseFloor = 0.0015;
-    this.aboveGateFrames = 0;
+    this.localMicActive = false;
 
     // Relay capture node (AudioWorklet tap, replaces ScriptProcessorNode)
     this.relayTap = null;
@@ -43,11 +40,12 @@ class PolyglotAudioEngine {
 
     this.atmosphericEnabled = true;
     this.dmHearAsGibberish = false;
+    this.aiDenoiseEnabled = true;
     this.selfMonitorEnabled = false;
     this.selfMonitorMode = 'gibberish'; // 'gibberish' | 'atmospheric'
     this.currentSelfPreset = null;
     this.currentSelfLanguageId = 'common';
-    this.noiseGateThreshold = 0.0012;
+    this.noiseGateThreshold = 0.011;
 
     this.onLocalSpeakingChange = null;
     this.lastSpeakingState = false;
@@ -78,6 +76,11 @@ class PolyglotAudioEngine {
     }
     if (!this.workletLoaded) {
       await this.ctx.audioWorklet.addModule('/js/audio-protocol.js');
+      try {
+        await this.ctx.audioWorklet.addModule('/vendor/rnnoise-sync.js');
+      } catch (err) {
+        console.warn('[audio] RNNoise WASM unavailable, falling back to DSP gate:', err?.message || err);
+      }
       await this.ctx.audioWorklet.addModule('/js/scrambler-worklet.js');
       this.workletLoaded = true;
     }
@@ -150,14 +153,6 @@ class PolyglotAudioEngine {
     for (const chain of this.peerChains.values()) {
       if (chain.audioEl && chain.audioEl.paused) {
         chain.audioEl.play().catch(() => {});
-      }
-    }
-    if (typeof document !== 'undefined' && document.hidden === true && this.ctx) {
-      const track = this.rawLocalStream?.getAudioTracks?.()?.[0];
-      if (track && track.enabled) {
-        this.localGateOpen = true;
-        this.gateHoldUntil = Date.now() + 60000;
-        this.localGateGain?.gain.setTargetAtTime(1.0, this.ctx.currentTime, 0.008);
       }
     }
   }
@@ -692,11 +687,39 @@ class PolyglotAudioEngine {
 
     this.localHpFilter = ctx.createBiquadFilter();
     this.localHpFilter.type = 'highpass';
-    this.localHpFilter.frequency.value = 75;
+    this.localHpFilter.frequency.value = 100;
 
     this.localLpFilter = ctx.createBiquadFilter();
     this.localLpFilter.type = 'lowpass';
     this.localLpFilter.frequency.value = 12000;
+
+    const initialTrack = rawStream.getAudioTracks()[0];
+    this.localMicActive = !!(initialTrack && initialTrack.enabled);
+    this.localGateOpen = false;
+
+    // Real-time noise gate + optional RNNoise WASM runs on the audio thread
+    // BEFORE compression so peak/crest and spectral click detection are intact
+    // and background tabs (e.g., Foundry VTT) never throttle or bypass the gate.
+    this.localGateWorklet = new AudioWorkletNode(ctx, 'polyglot-noise-gate-processor', {
+      numberOfInputs: 1,
+      numberOfOutputs: 1,
+      outputChannelCount: [1]
+    });
+    this.localGateWorklet.parameters.get('threshold').value = this.noiseGateThreshold;
+    this.localGateWorklet.parameters.get('aiDenoise').value = this.aiDenoiseEnabled ? 1 : 0;
+    this.localGateWorklet.parameters.get('muted').value = this.localMicActive ? 0 : 1;
+    this.localGateWorklet.port.onmessage = (event) => {
+      const msg = event.data || {};
+      const gateOpen = !!msg.gateOpen;
+      const level = Number(msg.level) || 0;
+      this.localGateOpen = gateOpen;
+      if (gateOpen) this.lastSpeakingAt = Date.now();
+      const isSpeaking = gateOpen || (Date.now() - this.lastSpeakingAt < 250);
+      if (isSpeaking !== this.lastSpeakingState || isSpeaking) {
+        this.lastSpeakingState = isSpeaking;
+        this.onLocalSpeakingChange?.(isSpeaking, Number(level.toFixed(2)));
+      }
+    };
 
     this.localCompressor = ctx.createDynamicsCompressor();
     this.localCompressor.threshold.value = -28;
@@ -708,29 +731,14 @@ class PolyglotAudioEngine {
     this.localMakeupGain = ctx.createGain();
     this.localMakeupGain.gain.value = 1.25;
 
-    const initialTrack = rawStream.getAudioTracks()[0];
-    this.localMicActive = !!(initialTrack && initialTrack.enabled);
-    this.localGateGain = ctx.createGain();
-    this.localGateGain.gain.value = this.localMicActive ? 1.0 : 0.0;
-    // Keep the cached VAD state in sync with the initial gain, otherwise the
-    // first quiet tick sees "already closed" and never actually mutes it.
-    this.localGateOpen = this.localMicActive;
-
     this.localDest = ctx.createMediaStreamDestination();
-    this.localAnalyser = ctx.createAnalyser();
-    // ~43 ms at 48 kHz instead of ~10 ms: enough context to tell a sustained
-    // syllable from a 5 ms keyboard/mouse impulse.
-    this.localAnalyser.fftSize = 2048;
-    this.noiseFloor = 0.0015;
-    this.aboveGateFrames = 0;
 
     this.localSource.connect(this.localHpFilter);
     this.localHpFilter.connect(this.localLpFilter);
-    this.localLpFilter.connect(this.localCompressor);
+    this.localLpFilter.connect(this.localGateWorklet);
+    this.localGateWorklet.connect(this.localCompressor);
     this.localCompressor.connect(this.localMakeupGain);
-    this.localMakeupGain.connect(this.localAnalyser);
-    this.localMakeupGain.connect(this.localGateGain);
-    this.localGateGain.connect(this.localDest);
+    this.localMakeupGain.connect(this.localDest);
 
     // Relay capture tap retained on `this` so GC never collects it while active.
     // The worklet encodes PCM off the main thread and transfers 20 ms Int16 chunks.
@@ -747,104 +755,30 @@ class PolyglotAudioEngine {
     this.relayTap.port.postMessage({ enabled: this.relayTargetsCount > 0 });
     this.silentMonitorGain = ctx.createGain();
     this.silentMonitorGain.gain.value = 0;
-    this.localGateGain.connect(this.relayTap);
+    this.localMakeupGain.connect(this.relayTap);
     this.relayTap.connect(this.silentMonitorGain);
     this.silentMonitorGain.connect(ctx.destination);
 
     this.gatedLocalStream = this.localDest.stream;
 
-    const data = new Float32Array(this.localAnalyser.fftSize);
-    let lastVadTickAt = Date.now();
+    // Lightweight mute-sync timer (actual gating & VAD happen in localGateWorklet).
     this.localVadTimer = setInterval(() => {
-      if (!this.localAnalyser) return;
-      const now = Date.now();
-      const tickDelta = now - lastVadTickAt;
-      lastVadTickAt = now;
+      if (!this.localGateWorklet) return;
       const track = this.rawLocalStream?.getAudioTracks()[0];
       const muted = !track || !track.enabled;
-      if (muted) {
+      if (muted && this.localMicActive) {
+        this.localMicActive = false;
         this.localGateOpen = false;
-        if (this.localMicActive) {
-          this.localMicActive = false;
-          this.localGateGain?.gain.setTargetAtTime(0.0, ctx.currentTime, 0.02);
-        }
+        this.localGateWorklet.parameters.get('muted')?.setTargetAtTime(1, ctx.currentTime, 0.005);
         if (this.lastSpeakingState) {
           this.lastSpeakingState = false;
           this.onLocalSpeakingChange?.(false, 0);
         }
-        return;
-      }
-
-      if (!this.localMicActive) {
+      } else if (!muted && !this.localMicActive) {
         this.localMicActive = true;
-        this.localGateGain?.gain.setTargetAtTime(this.localGateOpen ? 1.0 : 0.0, ctx.currentTime, 0.01);
+        this.localGateWorklet.parameters.get('muted')?.setTargetAtTime(0, ctx.currentTime, 0.005);
       }
-
-      this.localAnalyser.getFloatTimeDomainData(data);
-      let sum = 0;
-      let peak = 0;
-      for (let i = 0; i < data.length; i++) {
-        const v = data[i];
-        sum += v * v;
-        const av = Math.abs(v);
-        if (av > peak) peak = av;
-      }
-      const rms = Math.sqrt(sum / data.length);
-      const crest = peak / Math.max(rms, 1e-6);
-      const level = Math.min(1, rms * 8);
-
-      // Discord-like gating: learn the quietest recent level, use hysteresis
-      // around it, and reject short broadband impulses. Browser noise
-      // suppression handles steady hiss; this removes the clicks it misses.
-      if (rms < this.noiseFloor) {
-        this.noiseFloor = this.noiseFloor * 0.85 + rms * 0.15;
-      } else if (!this.localGateOpen) {
-        this.noiseFloor = Math.min(0.0045, rms, this.noiseFloor * 1.002);
-      }
-      const openThreshold = Math.max(this.noiseGateThreshold, this.noiseFloor * 3);
-      const closeThreshold = Math.max(this.noiseGateThreshold * 0.55, this.noiseFloor * 1.7);
-      const isTransient = crest > 12 || (peak > openThreshold * 8 && rms < openThreshold);
-      const above = rms >= openThreshold && !isTransient;
-
-      if (above) {
-        this.aboveGateFrames++;
-        // A single strong frame can be speech; a weak one must persist for two
-        // ticks (~40 ms) so one keyboard click cannot open the gate.
-        if (this.aboveGateFrames >= 2 || rms >= openThreshold * 2.5) {
-          this.gateHoldUntil = now + 420;
-          this.lastSpeakingAt = now;
-        }
-      } else {
-        this.aboveGateFrames = 0;
-        if (this.localGateOpen && rms >= closeThreshold && !isTransient) {
-          this.gateHoldUntil = now + 420;
-          this.lastSpeakingAt = now;
-        }
-      }
-
-      // Browsers throttle setInterval in background tabs to >= 1000 ms (longer than the
-      // 420 ms hold window), which would close localGateGain and mute the speaker.
-      const isBackgrounded = (typeof document !== 'undefined' && document.hidden === true) || tickDelta > 150;
-      if (isBackgrounded) {
-        this.gateHoldUntil = Math.max(this.gateHoldUntil, now + 2500);
-      }
-
-      const gateOpenNow = now < this.gateHoldUntil;
-      if (gateOpenNow !== this.localGateOpen) {
-        this.localGateOpen = gateOpenNow;
-        this.localGateGain?.gain.setTargetAtTime(
-          gateOpenNow ? 1.0 : 0.0,
-          ctx.currentTime,
-          gateOpenNow ? 0.008 : 0.09
-        );
-      }
-
-      const isSpeaking = gateOpenNow || (now - this.lastSpeakingAt < 350);
-      if (isSpeaking !== this.lastSpeakingState || isSpeaking) {
-        this.lastSpeakingState = isSpeaking;
-        this.onLocalSpeakingChange?.(isSpeaking, Number(level.toFixed(2)));
-      }
-    }, 20);
+    }, 100);
 
     if (this.selfMonitorEnabled) {
       await this.enableSelfMonitor(true);
@@ -865,24 +799,21 @@ class PolyglotAudioEngine {
     try { this.localSource?.disconnect(); } catch {}
     try { this.localHpFilter?.disconnect(); } catch {}
     try { this.localLpFilter?.disconnect(); } catch {}
+    try { this.localGateWorklet?.port.postMessage({ destroy: true }); } catch {}
+    try { this.localGateWorklet?.disconnect(); } catch {}
     try { this.localCompressor?.disconnect(); } catch {}
     try { this.localMakeupGain?.disconnect(); } catch {}
-    try { this.localGateGain?.disconnect(); } catch {}
     this.relayTap = null;
     this.silentMonitorGain = null;
     this.localSource = null;
     this.localHpFilter = null;
     this.localLpFilter = null;
+    this.localGateWorklet = null;
     this.localCompressor = null;
     this.localMakeupGain = null;
-    this.localGateGain = null;
     this.localDest = null;
-    this.localAnalyser = null;
     this.gatedLocalStream = null;
     this.localGateOpen = false;
-    this.gateHoldUntil = 0;
-    this.noiseFloor = 0.0015;
-    this.aboveGateFrames = 0;
   }
 
   setRelayTargetsCount(count) {
@@ -894,15 +825,30 @@ class PolyglotAudioEngine {
 
   setNoiseGateThreshold(threshold) {
     const parsed = Number(threshold);
-    // Match the AudioWorklet parameter's minValue so the UI slider is honest.
-    this.noiseGateThreshold = Math.max(0.001, Math.min(0.15, Number.isFinite(parsed) ? parsed : 0.0012));
+    // Match the AudioWorklet parameter's range so the UI slider is honest.
+    this.noiseGateThreshold = Math.max(0.0005, Math.min(0.15, Number.isFinite(parsed) ? parsed : 0.011));
     if (!this.ctx) return;
     const now = this.ctx.currentTime;
+    try {
+      this.localGateWorklet?.parameters.get('threshold')?.setTargetAtTime(this.noiseGateThreshold, now, 0.02);
+    } catch {}
     this.buses.forEach((bus) => {
       try {
         bus.scrambler.parameters.get('noiseGateThreshold').setTargetAtTime(this.noiseGateThreshold, now, 0.02);
       } catch {}
     });
+  }
+
+  setAiDenoiseEnabled(enabled) {
+    this.aiDenoiseEnabled = !!enabled;
+    if (!this.ctx) return;
+    try {
+      this.localGateWorklet?.parameters.get('aiDenoise')?.setTargetAtTime(
+        this.aiDenoiseEnabled ? 1 : 0,
+        this.ctx.currentTime,
+        0.01
+      );
+    } catch {}
   }
 
   setAtmosphericEnabled(enabled) {

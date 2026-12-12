@@ -264,50 +264,66 @@ test('per-peer audio prefs survive chain replacement and seed relay chains', asy
   assert.equal(engine.peerChains.get('p2').userMuted, true);
 });
 
-test('setNoiseGateThreshold updates every live bus', async () => {
+test('setNoiseGateThreshold updates every live bus and localGateWorklet', async () => {
   const engine = createEngine();
   await engine.ensureInitialized();
+  await engine.setLocalStream({ getAudioTracks: () => [{ enabled: true }] });
   await engine.attachPeerStream('p1', {}, gibberishPeer('ancient'));
   await engine.attachPeerStream('p2', {}, { understood: true, languageId: 'common' });
 
-  engine.setNoiseGateThreshold(0.01);
-  let checked = 0;
-  engine.buses.forEach((bus) => {
-    assert.equal(bus.scrambler.parameters.get('noiseGateThreshold').value, 0.01);
-    checked++;
-  });
-  assert.equal(checked, 2);
+  try {
+    engine.setNoiseGateThreshold(0.025);
+    assert.equal(engine.localGateWorklet.parameters.get('threshold').value, 0.025);
+    let checked = 0;
+    engine.buses.forEach((bus) => {
+      assert.equal(bus.scrambler.parameters.get('noiseGateThreshold').value, 0.025);
+      checked++;
+    });
+    assert.equal(checked, 2);
+  } finally {
+    engine.teardownLocalPipeline();
+  }
 });
 
-test('voice activity gates the outgoing stream and the self-monitor preview', async () => {
+test('local mic pipeline places noise gate worklet before compressor and keeps gate closed when tab is hidden', async () => {
   const engine = createEngine();
   await engine.ensureInitialized();
-  engine.ctx.testSample = 0;
   const rawStream = { getAudioTracks: () => [{ enabled: true }] };
   const gatedStream = await engine.setLocalStream(rawStream);
 
-  try {
-    // Silence closes the gate after the first VAD tick.
-    await new Promise((resolve) => setTimeout(resolve, 40));
-    assert.equal(engine.localGateOpen, false);
-    assert.equal(engine.localGateGain.gain.value, 0);
+  const prevDocument = globalThis.document;
+  globalThis.document = { hidden: true };
 
-    // Speech re-opens it; everything sent to WebRTC/relay sits after this gain.
-    engine.ctx.testSample = 0.08;
-    await new Promise((resolve) => setTimeout(resolve, 40));
+  try {
+    // Verify pre-compressor order: lpFilter -> localGateWorklet -> localCompressor -> localMakeupGain -> localDest
+    assert.ok(engine.localLpFilter.connections.includes(engine.localGateWorklet));
+    assert.ok(engine.localGateWorklet.connections.includes(engine.localCompressor));
+    assert.ok(engine.localCompressor.connections.includes(engine.localMakeupGain));
+    assert.ok(engine.localMakeupGain.connections.includes(engine.localDest));
+    assert.equal(engine.localHpFilter.frequency.value, 100);
+
+    // Background tab ensureRunning() must NOT force the noise gate open.
+    engine.ensureRunning();
+    assert.equal(engine.localGateOpen, false);
+
+    // Worklet telemetry drives localGateOpen and onLocalSpeakingChange.
+    const events = [];
+    engine.onLocalSpeakingChange = (speaking, level) => events.push({ speaking, level });
+    engine.localGateWorklet.port.onmessage({ data: { gateOpen: true, level: 0.42 } });
     assert.equal(engine.localGateOpen, true);
-    assert.equal(engine.localGateGain.gain.value, 1);
+    assert.deepEqual(events[0], { speaking: true, level: 0.42 });
 
     // Voice test must preview the gated stream, not the raw microphone.
     await engine.enableSelfMonitor(true);
     assert.equal(engine.selfMonitorChain.source.stream, gatedStream);
 
-    // The hold expires and the gate closes again in quiet passages.
-    engine.ctx.testSample = 0;
-    await new Promise((resolve) => setTimeout(resolve, 500));
-    assert.equal(engine.localGateOpen, false);
-    assert.equal(engine.localGateGain.gain.value, 0);
+    // AI Denoise toggle propagates to the worklet parameter.
+    engine.setAiDenoiseEnabled(false);
+    assert.equal(engine.localGateWorklet.parameters.get('aiDenoise').value, 0);
+    engine.setAiDenoiseEnabled(true);
+    assert.equal(engine.localGateWorklet.parameters.get('aiDenoise').value, 1);
   } finally {
+    globalThis.document = prevDocument;
     await engine.enableSelfMonitor(false);
     engine.teardownLocalPipeline();
   }
@@ -401,36 +417,15 @@ test('the newest microphone switch wins when initialization overlaps', async () 
   }
 });
 
-test('short keyboard/mouse clicks do not open the noise gate', async () => {
+test('teardownLocalPipeline disconnects localGateWorklet and clears gatedLocalStream', async () => {
   const engine = createEngine();
   await engine.ensureInitialized();
-  engine.ctx.testSample = 0.002;
-  const rawStream = { getAudioTracks: () => [{ enabled: true }] };
-  await engine.setLocalStream(rawStream);
-
-  try {
-    await new Promise((resolve) => setTimeout(resolve, 60));
-    assert.equal(engine.localGateOpen, false);
-
-    // A 2-sample impulse repeated every tick: high peak, very low average
-    // energy. Looks loud to a peak detector but is not speech.
-    engine.ctx.testFrame = (array) => {
-      array.fill(0.002);
-      array[0] = 0.9;
-      array[1] = -0.9;
-    };
-    await new Promise((resolve) => setTimeout(resolve, 80));
-    assert.equal(engine.localGateOpen, false, 'transients are rejected');
-    assert.equal(engine.aboveGateFrames, 0);
-
-    // Sustained voiced audio still opens the gate promptly.
-    engine.ctx.testFrame = (array) => array.fill(0.08);
-    await new Promise((resolve) => setTimeout(resolve, 60));
-    assert.equal(engine.localGateOpen, true);
-  } finally {
-    engine.ctx.testFrame = null;
-    engine.teardownLocalPipeline();
-  }
+  await engine.setLocalStream({ getAudioTracks: () => [{ enabled: true }] });
+  assert.ok(engine.localGateWorklet);
+  engine.teardownLocalPipeline();
+  assert.equal(engine.localGateWorklet, null);
+  assert.equal(engine.gatedLocalStream, null);
+  assert.equal(engine.localGateOpen, false);
 });
 
 test('self-monitor builder preview updates DSP params in place without leaking worklets', async () => {
