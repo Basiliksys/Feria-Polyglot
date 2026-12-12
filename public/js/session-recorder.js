@@ -2,8 +2,9 @@
   if (typeof module === 'object' && module.exports) {
     module.exports = factory();
   } else {
-    root.FeriaSessionRecorder = factory().FeriaSessionRecorder;
-    root.FeriaSessionRecorderUtils = factory();
+    const exported = factory();
+    root.FeriaSessionRecorder = exported.FeriaSessionRecorder;
+    root.FeriaSessionRecorderUtils = exported;
   }
 }(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
@@ -49,17 +50,143 @@
     return `${pad2(h)}:${pad2(m)}:${pad2(s)}`;
   }
 
+  class SessionRecordingStore {
+    constructor(options = {}) {
+      this.indexedDB = options.indexedDB || (typeof indexedDB !== 'undefined' ? indexedDB : null);
+      this.dbName = options.dbName || 'feria-polyglot-recordings';
+      this.dbPromise = null;
+    }
+
+    isAvailable() {
+      return Boolean(this.indexedDB && typeof this.indexedDB.open === 'function');
+    }
+
+    open() {
+      if (!this.isAvailable()) {
+        return Promise.reject(new Error('IndexedDB is not available'));
+      }
+      if (this.dbPromise) return this.dbPromise;
+      this.dbPromise = new Promise((resolve, reject) => {
+        const req = this.indexedDB.open(this.dbName, 1);
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains('sessions')) {
+            db.createObjectStore('sessions', { keyPath: 'id' });
+          }
+          if (!db.objectStoreNames.contains('chunks')) {
+            const chunks = db.createObjectStore('chunks', { keyPath: 'id' });
+            chunks.createIndex('bySession', 'sessionId', { unique: false });
+          }
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => {
+          this.dbPromise = null;
+          reject(req.error || new Error('Failed to open IndexedDB'));
+        };
+      });
+      return this.dbPromise;
+    }
+
+    async saveSessionMeta(metaDoc) {
+      const db = await this.open();
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction(['sessions'], 'readwrite');
+        tx.objectStore('sessions').put(metaDoc);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error || new Error('Failed to save session metadata'));
+      });
+    }
+
+    async appendChunk(sessionId, index, blob) {
+      const db = await this.open();
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction(['chunks'], 'readwrite');
+        tx.objectStore('chunks').put({
+          id: `${sessionId}:${index}`,
+          sessionId,
+          index,
+          data: blob
+        });
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error || new Error('Failed to append audio chunk'));
+      });
+    }
+
+    async listPendingSessions() {
+      const db = await this.open();
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction(['sessions'], 'readonly');
+        const req = tx.objectStore('sessions').getAll();
+        req.onsuccess = () => {
+          const rows = Array.isArray(req.result) ? req.result : [];
+          rows.sort((a, b) => String(b.startedAt || '').localeCompare(String(a.startedAt || '')));
+          resolve(rows);
+        };
+        req.onerror = () => reject(req.error || new Error('Failed to list pending sessions'));
+      });
+    }
+
+    async loadSessionBundle(sessionId) {
+      const db = await this.open();
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction(['sessions', 'chunks'], 'readonly');
+        const sessionReq = tx.objectStore('sessions').get(sessionId);
+        const chunksReq = tx.objectStore('chunks').index('bySession').getAll(sessionId);
+        tx.oncomplete = () => {
+          const session = sessionReq.result;
+          if (!session) {
+            resolve(null);
+            return;
+          }
+          const chunks = Array.isArray(chunksReq.result) ? chunksReq.result : [];
+          chunks.sort((a, b) => (a.index || 0) - (b.index || 0));
+          resolve({ session, chunks });
+        };
+        tx.onerror = () => reject(tx.error || new Error('Failed to load session bundle'));
+      });
+    }
+
+    async deleteSession(sessionId) {
+      const db = await this.open();
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction(['sessions', 'chunks'], 'readwrite');
+        tx.objectStore('sessions').delete(sessionId);
+        const idxReq = tx.objectStore('chunks').index('bySession').getAllKeys(sessionId);
+        idxReq.onsuccess = () => {
+          const keys = Array.isArray(idxReq.result) ? idxReq.result : [];
+          const store = tx.objectStore('chunks');
+          for (const key of keys) {
+            store.delete(key);
+          }
+        };
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error || new Error('Failed to delete session'));
+      });
+    }
+  }
+
   class FeriaSessionRecorder {
     constructor(options = {}) {
       this.MediaRecorderCtor = options.MediaRecorderCtor || (typeof MediaRecorder !== 'undefined' ? MediaRecorder : null);
       this.BlobCtor = options.BlobCtor || (typeof Blob !== 'undefined' ? Blob : null);
       this.now = options.now || (() => Date.now());
+      this.store = options.store || null;
+      this.checkpointIntervalMs = Number(options.checkpointIntervalMs) > 0 ? Number(options.checkpointIntervalMs) : 30000;
+      this.checkpointTimer = null;
+      this.checkpointInFlight = null;
       this.reset();
     }
 
     reset() {
+      if (this.checkpointTimer) {
+        clearInterval(this.checkpointTimer);
+        this.checkpointTimer = null;
+      }
       this.mediaRecorder = null;
+      this.sessionId = null;
       this.chunks = [];
+      this.flushedChunkCount = 0;
+      this.totalBytes = 0;
       this.recording = false;
       this.startedAtMs = 0;
       this.startedAt = null;
@@ -101,6 +228,7 @@
       this.mimeType = recorder.mimeType || chosenMime || 'audio/webm';
       this.startedAtMs = this.now();
       this.startedAt = new Date(this.startedAtMs).toISOString();
+      this.sessionId = `rec-${this.startedAtMs}-${Math.random().toString(36).slice(2, 8)}`;
       this.filenames = buildSessionFilenames(new Date(this.startedAtMs));
       this.participants = Array.isArray(participants) ? participants.map((p) => ({ ...p })) : [];
 
@@ -112,7 +240,45 @@
 
       recorder.start(10000);
       this.recording = true;
+
+      if (this.store && this.store.isAvailable()) {
+        this.checkpointTimer = setInterval(() => {
+          this.checkpointInFlight = this.flushCheckpoint().catch(() => {});
+        }, this.checkpointIntervalMs);
+        if (typeof this.checkpointTimer.unref === 'function') {
+          this.checkpointTimer.unref();
+        }
+      }
+
       return this.filenames;
+    }
+
+    async flushCheckpoint() {
+      if (!this.store || !this.store.isAvailable() || !this.sessionId || !this.filenames) {
+        return false;
+      }
+      while (this.flushedChunkCount < this.chunks.length) {
+        const idx = this.flushedChunkCount;
+        const blob = this.chunks[idx];
+        await this.store.appendChunk(this.sessionId, idx, blob);
+        this.totalBytes += Number(blob?.size || 0);
+        this.flushedChunkCount += 1;
+      }
+      await this.store.saveSessionMeta({
+        id: this.sessionId,
+        startedAt: this.startedAt,
+        updatedAt: new Date(this.now()).toISOString(),
+        durationSec: this.getElapsedSeconds(),
+        mimeType: this.mimeType || 'audio/webm',
+        audioFilename: this.filenames.audioFilename,
+        metaFilename: this.filenames.metaFilename,
+        participants: this.participants,
+        speakerEvents: this.speakerEvents,
+        chronicle: this.chronicle,
+        chunkCount: this.flushedChunkCount,
+        totalBytes: this.totalBytes
+      });
+      return true;
     }
 
     logSpeakerEvent({
@@ -186,10 +352,20 @@
         return null;
       }
 
+      if (this.checkpointTimer) {
+        clearInterval(this.checkpointTimer);
+        this.checkpointTimer = null;
+      }
+      if (this.checkpointInFlight) {
+        try { await this.checkpointInFlight; } catch {}
+        this.checkpointInFlight = null;
+      }
+
       const recorder = this.mediaRecorder;
       const stoppedAtMs = this.now();
       const durationSec = Number(Math.max(0, (stoppedAtMs - this.startedAtMs) / 1000).toFixed(2));
       const { audioFilename, metaFilename } = this.filenames || buildSessionFilenames(new Date(this.startedAtMs));
+      const activeSessionId = this.sessionId;
 
       await new Promise((resolve) => {
         if (recorder.state === 'inactive') {
@@ -229,7 +405,43 @@
       this.recording = false;
       this.mediaRecorder = null;
 
+      if (this.store && this.store.isAvailable() && activeSessionId) {
+        try { await this.store.deleteSession(activeSessionId); } catch {}
+      }
+
       return { audioBlob, audioFilename, meta, metaFilename };
+    }
+
+    static async recoverSession(store, sessionId, BlobCtor = (typeof Blob !== 'undefined' ? Blob : null)) {
+      if (!store || !sessionId) return null;
+      const bundle = await store.loadSessionBundle(sessionId);
+      if (!bundle || !bundle.session || !Array.isArray(bundle.chunks) || bundle.chunks.length === 0) {
+        return null;
+      }
+      const { session, chunks } = bundle;
+      const parts = chunks.map((c) => c.data);
+      const mimeType = session.mimeType || 'audio/webm';
+      const audioBlob = BlobImplSafe(BlobCtor, parts, mimeType);
+      const fallbackNames = buildSessionFilenames(session.startedAt ? new Date(session.startedAt) : new Date());
+
+      const meta = {
+        version: 1,
+        recovered: true,
+        startedAt: session.startedAt,
+        stoppedAt: session.updatedAt || session.startedAt,
+        durationSec: Number(session.durationSec || 0),
+        mimeType,
+        participants: session.participants || [],
+        speakerEvents: session.speakerEvents || [],
+        chronicle: session.chronicle || []
+      };
+
+      return {
+        audioBlob,
+        audioFilename: session.audioFilename || fallbackNames.audioFilename,
+        meta,
+        metaFilename: session.metaFilename || fallbackNames.metaFilename
+      };
     }
 
     static triggerDownloads({ audioBlob, audioFilename, meta, metaFilename }) {
@@ -254,8 +466,14 @@
     }
   }
 
+  function BlobImplSafe(BlobCtor, parts, type) {
+    if (BlobCtor) return new BlobCtor(parts, { type });
+    return parts;
+  }
+
   return {
     FeriaSessionRecorder,
+    SessionRecordingStore,
     buildSessionFilenames,
     pickSupportedAudioMimeType,
     formatDurationClock

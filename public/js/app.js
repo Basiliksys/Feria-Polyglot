@@ -33,7 +33,13 @@
   };
 
   const audioEngine = new window.PolyglotAudioEngine();
-  const sessionRecorder = window.FeriaSessionRecorder ? new window.FeriaSessionRecorder() : null;
+  const recordingStore = window.FeriaSessionRecorderUtils?.SessionRecordingStore
+    ? new window.FeriaSessionRecorderUtils.SessionRecordingStore()
+    : null;
+  const sessionRecorder = window.FeriaSessionRecorder
+    ? new window.FeriaSessionRecorder({ store: recordingStore })
+    : null;
+  let pendingRecoverySessionId = null;
   let recordTimerInterval = null;
   const { t, langName, applyDom, setLang, getLang } = window.FeriaI18n;
 
@@ -451,6 +457,7 @@
           $('clearChatBtn').classList.remove('hidden');
           $('dmHearGibberishWrap').classList.remove('hidden');
           $('dmRecordWrap').classList.remove('hidden');
+          checkPendingRecordingRecovery();
           if (msg.fullStateSnapshot) {
             state.latestSnapshot = msg.fullStateSnapshot;
             checkAndOfferDmBackup(msg.fullStateSnapshot);
@@ -1924,6 +1931,50 @@
   $('dismissBackupBtn').addEventListener('click', () => {
     $('dmBackupRestoreBanner').classList.add('hidden');
     if (state.latestSnapshot) saveDmBackup(state.latestSnapshot);
+  });
+
+  async function checkPendingRecordingRecovery() {
+    if (!recordingStore || !recordingStore.isAvailable()) return;
+    try {
+      const pending = await recordingStore.listPendingSessions();
+      const target = pending.find((s) => (s.chunkCount || 0) > 0);
+      if (!target) return;
+      pendingRecoverySessionId = target.id;
+      const started = target.startedAt
+        ? new Date(target.startedAt).toLocaleString(getLang() === 'en' ? 'en-US' : 'uk-UA', {
+          month: 'short',
+          day: 'numeric',
+          hour: '2-digit',
+          minute: '2-digit'
+        })
+        : target.id;
+      const mb = ((target.totalBytes || 0) / (1024 * 1024)).toFixed(1);
+      $('dmRecordRecoveryText').textContent = t('dm_record_recovery_found', { started, mb });
+      $('dmRecordRecoveryBanner').classList.remove('hidden');
+    } catch {}
+  }
+
+  $('recoverRecordingBtn')?.addEventListener('click', async () => {
+    if (!recordingStore || !pendingRecoverySessionId || !window.FeriaSessionRecorder) return;
+    const targetId = pendingRecoverySessionId;
+    try {
+      const result = await window.FeriaSessionRecorder.recoverSession(recordingStore, targetId);
+      if (result) {
+        window.FeriaSessionRecorder.triggerDownloads(result);
+        showToast(t('dm_record_recovered', { audio: result.audioFilename }));
+      }
+      await recordingStore.deleteSession(targetId);
+    } catch {}
+    pendingRecoverySessionId = null;
+    $('dmRecordRecoveryBanner').classList.add('hidden');
+  });
+
+  $('discardRecordingBtn')?.addEventListener('click', async () => {
+    if (recordingStore && pendingRecoverySessionId) {
+      try { await recordingStore.deleteSession(pendingRecoverySessionId); } catch {}
+    }
+    pendingRecoverySessionId = null;
+    $('dmRecordRecoveryBanner').classList.add('hidden');
   });
 
   $('exportStateBtn').addEventListener('click', () => {

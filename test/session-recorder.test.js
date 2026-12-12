@@ -204,3 +204,133 @@ test('PolyglotAudioEngine getRecordingStream taps pre-DSP peer lpFilter and skip
   assert.equal(engine.recordDest, null);
   assert.equal(peerChain.recordTapConnected, false);
 });
+
+function createInMemoryRecordingStore() {
+  const sessions = new Map();
+  const chunks = new Map();
+  return {
+    isAvailable: () => true,
+    async saveSessionMeta(doc) {
+      sessions.set(doc.id, JSON.parse(JSON.stringify(doc)));
+    },
+    async appendChunk(sessionId, index, blob) {
+      chunks.set(`${sessionId}:${index}`, { id: `${sessionId}:${index}`, sessionId, index, data: blob });
+    },
+    async listPendingSessions() {
+      return [...sessions.values()].sort((a, b) => String(b.startedAt).localeCompare(String(a.startedAt)));
+    },
+    async loadSessionBundle(sessionId) {
+      const session = sessions.get(sessionId);
+      if (!session) return null;
+      const list = [...chunks.values()]
+        .filter((c) => c.sessionId === sessionId)
+        .sort((a, b) => a.index - b.index);
+      return { session, chunks: list };
+    },
+    async deleteSession(sessionId) {
+      sessions.delete(sessionId);
+      for (const [key, val] of chunks.entries()) {
+        if (val.sessionId === sessionId) chunks.delete(key);
+      }
+    }
+  };
+}
+
+test('FeriaSessionRecorder flushes checkpoints to store and clears them on clean stop()', async () => {
+  const store = createInMemoryRecordingStore();
+  let clock = 2000000;
+
+  class MockMediaRecorder {
+    static isTypeSupported() { return true; }
+    constructor(_stream, opts) {
+      this.mimeType = opts.mimeType || 'audio/webm';
+      this.state = 'inactive';
+      this.ondataavailable = null;
+      this.onstop = null;
+    }
+    start() { this.state = 'recording'; }
+    emitChunk(size) {
+      if (this.ondataavailable) this.ondataavailable({ data: { size, part: size } });
+    }
+    stop() {
+      this.state = 'inactive';
+      if (this.onstop) this.onstop();
+    }
+  }
+  class MockBlob {
+    constructor(parts, opts) { this.parts = parts; this.type = opts?.type || ''; }
+  }
+
+  const recorder = new FeriaSessionRecorder({
+    MediaRecorderCtor: MockMediaRecorder,
+    BlobCtor: MockBlob,
+    store,
+    checkpointIntervalMs: 60000,
+    now: () => clock
+  });
+
+  recorder.start({ stream: { id: 's' }, participants: [{ name: 'Гаррет' }] });
+  recorder.mediaRecorder.emitChunk(1024);
+  clock += 30000;
+  await recorder.flushCheckpoint();
+
+  const pendingBeforeStop = await store.listPendingSessions();
+  assert.equal(pendingBeforeStop.length, 1);
+  assert.equal(pendingBeforeStop[0].chunkCount, 1);
+  assert.equal(pendingBeforeStop[0].totalBytes, 1024);
+
+  await recorder.stop();
+  const pendingAfterStop = await store.listPendingSessions();
+  assert.equal(pendingAfterStop.length, 0);
+});
+
+test('FeriaSessionRecorder.recoverSession rebuilds audioBlob and metadata after a crash', async () => {
+  const store = createInMemoryRecordingStore();
+  let clock = 3000000;
+
+  class MockMediaRecorder {
+    static isTypeSupported() { return true; }
+    constructor(_stream, opts) {
+      this.mimeType = opts.mimeType || 'audio/webm';
+      this.state = 'inactive';
+      this.ondataavailable = null;
+      this.onstop = null;
+    }
+    start() { this.state = 'recording'; }
+    emitChunk(bytes) {
+      if (this.ondataavailable) this.ondataavailable({ data: { size: bytes.length, bytes } });
+    }
+    stop() { this.state = 'inactive'; if (this.onstop) this.onstop(); }
+  }
+  class MockBlob {
+    constructor(parts, opts) { this.parts = parts; this.type = opts?.type || ''; }
+  }
+
+  const recorder = new FeriaSessionRecorder({
+    MediaRecorderCtor: MockMediaRecorder,
+    BlobCtor: MockBlob,
+    store,
+    checkpointIntervalMs: 60000,
+    now: () => clock
+  });
+
+  recorder.start({ stream: { id: 's' }, participants: [{ name: 'Веспера' }] });
+  clock += 5000;
+  recorder.logSpeakerEvent({ clientId: 'p1', speaker: 'Веспера', speaking: true });
+  recorder.logChronicleEvent({ speaker: 'Веспера', text: 'Таверна Чорна Митниця' });
+  recorder.mediaRecorder.emitChunk('chunk-1');
+  recorder.mediaRecorder.emitChunk('chunk-2');
+  await recorder.flushCheckpoint();
+
+  // Simulate tab crash (no stop() called)
+  const pending = await store.listPendingSessions();
+  assert.equal(pending.length, 1);
+
+  const recovered = await FeriaSessionRecorder.recoverSession(store, pending[0].id, MockBlob);
+  assert.ok(recovered);
+  assert.equal(recovered.audioBlob.parts.length, 2);
+  assert.equal(recovered.meta.recovered, true);
+  assert.equal(recovered.meta.speakerEvents.length, 1);
+  assert.equal(recovered.meta.chronicle.length, 1);
+  assert.equal(recovered.meta.chronicle[0].text, 'Таверна Чорна Митниця');
+});
