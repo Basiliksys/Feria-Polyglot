@@ -72,7 +72,7 @@
     replyPromptLang: null,
     replyPromptTimer: null,
     replyPromptDismissed: new Map(), // clientId -> languageId whose prompt was dismissed
-    whisperTarget: null, // { clientId, characterId, name }
+    whisperTargets: [], // [{ clientId, characterId, name }]
     latestSnapshot: null,
     pendingBackupSnapshot: null,
     dmLastRevealedTarget: 'ALL',
@@ -219,7 +219,7 @@
   }
 
   function clearWhisperUi() {
-    state.whisperTarget = null;
+    state.whisperTargets = [];
     const banner = $('whisperActiveBanner');
     if (banner) banner.classList.add('hidden');
     const input = $('chatInput');
@@ -503,21 +503,28 @@
         break;
       }
 
-      case 'SELF_WHISPER_UPDATED':
-        if (msg.targetClientId || msg.targetCharacterId) {
-          state.whisperTarget = {
-            clientId: msg.targetClientId,
-            characterId: msg.targetCharacterId,
-            name: msg.targetName || t('whisper_target_fallback')
-          };
-          $('whisperTargetLabel').textContent = state.whisperTarget.name;
+      case 'SELF_WHISPER_UPDATED': {
+        const targets = Array.isArray(msg.targets) && msg.targets.length
+          ? msg.targets
+          : ((msg.targetClientId || msg.targetCharacterId)
+            ? [{ clientId: msg.targetClientId, characterId: msg.targetCharacterId, name: msg.targetName }]
+            : []);
+        if (targets.length > 0) {
+          state.whisperTargets = targets.map((item) => ({
+            clientId: item.clientId || null,
+            characterId: item.characterId || null,
+            name: item.name || t('whisper_target_fallback')
+          }));
+          const label = msg.targetName || state.whisperTargets.map((w) => w.name).join(', ');
+          $('whisperTargetLabel').textContent = label;
           $('whisperActiveBanner').classList.remove('hidden');
-          $('chatInput').placeholder = t('whisper_chat_placeholder', { name: state.whisperTarget.name });
+          $('chatInput').placeholder = t('whisper_chat_placeholder', { name: label });
         } else {
           clearWhisperUi();
         }
         renderPeersGrid();
         break;
+      }
 
       case 'AUDIO_RELAY_CHUNK': {
         // Legacy base64 form, kept so an older server deployment still works.
@@ -833,7 +840,7 @@
   });
 
   $('stopWhisperBtn').addEventListener('click', () => {
-    wsSend({ type: 'SET_WHISPER_TARGET', targetClientId: null, targetCharacterId: null });
+    wsSend({ type: 'SET_WHISPER_TARGET', targetClientIds: [], targetCharacterIds: [] });
   });
 
   $('selfMonitorBtn').addEventListener('click', async () => {
@@ -1558,9 +1565,9 @@
       const volPct = Math.round(pref.volume * 100);
       const connState = state.peerConnStates.get(peer.clientId) || 'connecting';
       card.dataset.connState = connState;
-      const isWhisperingToThis = state.whisperTarget &&
-        (state.whisperTarget.clientId === peer.clientId ||
-          (peer.characterId && state.whisperTarget.characterId === peer.characterId));
+      const isWhisperingToThis = state.whisperTargets.some((w) =>
+        w.clientId === peer.clientId ||
+          (peer.characterId && w.characterId === peer.characterId));
 
       const peerDisplayName = peer.role === 'dm' ? t('dm_name') : peer.displayName;
       const whisperToMeSuffix = peer.isWhisperToMe ? ` ${t('whisper_to_me_suffix')}` : '';
@@ -1633,15 +1640,20 @@
       });
 
       card.querySelector('.peer-whisper-btn').addEventListener('click', () => {
-        if (isWhisperingToThis) {
-          wsSend({ type: 'SET_WHISPER_TARGET', targetClientId: null, targetCharacterId: null });
-        } else {
-          wsSend({
-            type: 'SET_WHISPER_TARGET',
-            targetClientId: peer.clientId,
-            targetCharacterId: peer.characterId || null
-          });
-        }
+        const next = isWhisperingToThis
+          ? state.whisperTargets.filter((w) =>
+            w.clientId !== peer.clientId &&
+            (!peer.characterId || w.characterId !== peer.characterId)
+          )
+          : [
+            ...state.whisperTargets,
+            { clientId: peer.clientId, characterId: peer.characterId || null }
+          ];
+        wsSend({
+          type: 'SET_WHISPER_TARGET',
+          targetClientIds: next.map((w) => w.clientId).filter(Boolean),
+          targetCharacterIds: next.map((w) => w.characterId || null)
+        });
       });
 
       // Audio prefs are seeded when the peer chain is created (see

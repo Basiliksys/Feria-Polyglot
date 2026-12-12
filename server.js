@@ -268,8 +268,33 @@ function buildCharactersForClient(client) {
   });
 }
 
+function syncClientWhisperFields(client) {
+  const first = Array.isArray(client.whisperTargets) && client.whisperTargets[0] ? client.whisperTargets[0] : null;
+  client.whisperTargetClientId = first ? (first.clientId || null) : null;
+  client.whisperTargetCharacterId = first ? (first.characterId || null) : null;
+}
+
+function buildWhisperPayload(client) {
+  const targets = Array.isArray(client.whisperTargets) ? client.whisperTargets : [];
+  const first = targets[0] || null;
+  return {
+    targetClientId: first ? (first.clientId || null) : null,
+    targetCharacterId: first ? (first.characterId || null) : null,
+    targetClientIds: targets.map((t) => t.clientId).filter(Boolean),
+    targetCharacterIds: targets.map((t) => t.characterId).filter(Boolean),
+    targets: targets.map((t) => ({
+      clientId: t.clientId || null,
+      characterId: t.characterId || null,
+      name: t.name
+    })),
+    targetName: targets.length ? targets.map((t) => t.name).join(', ') : null
+  };
+}
+
 function isWhisperActive(client) {
-  return !!(client.whisperTargetClientId || client.whisperTargetCharacterId);
+  return Array.isArray(client.whisperTargets)
+    ? client.whisperTargets.length > 0
+    : !!(client.whisperTargetClientId || client.whisperTargetCharacterId);
 }
 
 function isWhisperAllowed(speakerClient, listenerClient) {
@@ -277,13 +302,13 @@ function isWhisperAllowed(speakerClient, listenerClient) {
   // DMs already see every whisper in the chat projection; keep audio consistent.
   if (listenerClient.role === 'dm') return true;
   if (listenerClient.id === speakerClient.id) return true;
-  if (speakerClient.whisperTargetClientId && listenerClient.id === speakerClient.whisperTargetClientId) {
-    return true;
-  }
-  if (speakerClient.whisperTargetCharacterId && listenerClient.characterId === speakerClient.whisperTargetCharacterId) {
-    return true;
-  }
-  return false;
+  const targets = Array.isArray(speakerClient.whisperTargets) && speakerClient.whisperTargets.length > 0
+    ? speakerClient.whisperTargets
+    : [{ clientId: speakerClient.whisperTargetClientId, characterId: speakerClient.whisperTargetCharacterId }];
+  return targets.some((t) =>
+    (t.clientId && listenerClient.id === t.clientId) ||
+    (t.characterId && listenerClient.characterId === t.characterId)
+  );
 }
 
 function canSeeMessage(msg, recipient) {
@@ -818,17 +843,20 @@ function disconnectClient(targetClient, closeWs = true) {
   if (wasJoined) {
     for (const other of clients.values()) {
       if (!other.joined) continue;
-      if (other.whisperTargetClientId === targetClient.id ||
-          (targetClient.characterId && other.whisperTargetCharacterId === targetClient.characterId)) {
-        other.whisperTargetClientId = null;
-        other.whisperTargetCharacterId = null;
-        sendJson(other.ws, {
-          type: 'SELF_WHISPER_UPDATED',
-          targetClientId: null,
-          targetCharacterId: null,
-          targetName: null
-        });
-        broadcastPeerLanguageUpdate(other);
+      if (Array.isArray(other.whisperTargets) && other.whisperTargets.length > 0) {
+        const remaining = other.whisperTargets.filter((t) =>
+          t.clientId !== targetClient.id &&
+          (!targetClient.characterId || t.characterId !== targetClient.characterId)
+        );
+        if (remaining.length !== other.whisperTargets.length) {
+          other.whisperTargets = remaining;
+          syncClientWhisperFields(other);
+          sendJson(other.ws, {
+            type: 'SELF_WHISPER_UPDATED',
+            ...buildWhisperPayload(other)
+          });
+          broadcastPeerLanguageUpdate(other);
+        }
       }
       sendJson(other.ws, { type: 'PEER_LEFT', clientId: targetClient.id });
     }
@@ -855,19 +883,17 @@ function pruneStaleSessions() {
   const joinedIds = new Set([...clients.values()]
     .filter((c) => c.joined).map((c) => c.id));
   for (const client of clients.values()) {
-    if (!client.joined) continue;
-    const staleClient = client.whisperTargetClientId &&
-      !joinedIds.has(client.whisperTargetClientId);
-    const staleChar = client.whisperTargetCharacterId &&
-      !validCharIds.has(client.whisperTargetCharacterId);
-    if (!staleClient && !staleChar) continue;
-    client.whisperTargetClientId = null;
-    client.whisperTargetCharacterId = null;
+    if (!client.joined || !Array.isArray(client.whisperTargets) || client.whisperTargets.length === 0) continue;
+    const remaining = client.whisperTargets.filter((t) =>
+      (!t.clientId || joinedIds.has(t.clientId)) &&
+      (!t.characterId || validCharIds.has(t.characterId))
+    );
+    if (remaining.length === client.whisperTargets.length) continue;
+    client.whisperTargets = remaining;
+    syncClientWhisperFields(client);
     sendJson(client.ws, {
       type: 'SELF_WHISPER_UPDATED',
-      targetClientId: null,
-      targetCharacterId: null,
-      targetName: null
+      ...buildWhisperPayload(client)
     });
     broadcastPeerLanguageUpdate(client);
   }
@@ -906,6 +932,7 @@ wss.on('connection', (ws, req) => {
     role: 'player',
     characterId: null,
     activeLanguageId: 'common',
+    whisperTargets: [],
     whisperTargetClientId: null,
     whisperTargetCharacterId: null,
     isSpeaking: false,
@@ -1035,6 +1062,7 @@ function handleMessage(client, data) {
       // Only a successful JOIN disarms the watchdog. Re-arm it after LEAVE,
       // where disconnectClient() removed the original timer.
       armJoinWatchdog(client);
+      client.whisperTargets = [];
       client.whisperTargetClientId = null;
       client.whisperTargetCharacterId = null;
       client.isSpeaking = false;
@@ -1160,39 +1188,51 @@ function handleMessage(client, data) {
 
     case 'SET_WHISPER_TARGET': {
       if (!client.joined) return;
-      const targetClientId = data.targetClientId || null;
-      const targetCharacterId = data.targetCharacterId || null;
+      const hasArrays = Array.isArray(data.targetClientIds) || Array.isArray(data.targetCharacterIds);
+      const rawClientIds = hasArrays
+        ? (Array.isArray(data.targetClientIds) ? data.targetClientIds : [])
+        : (data.targetClientId ? [data.targetClientId] : []);
+      const rawCharIds = hasArrays
+        ? (Array.isArray(data.targetCharacterIds) ? data.targetCharacterIds : [])
+        : (data.targetCharacterId ? [data.targetCharacterId] : []);
 
-      if (!targetClientId && !targetCharacterId) {
-        client.whisperTargetClientId = null;
-        client.whisperTargetCharacterId = null;
-        sendJson(client.ws, {
-          type: 'SELF_WHISPER_UPDATED',
-          targetClientId: null,
-          targetCharacterId: null,
-          targetName: null
+      const resolved = [];
+      const seenKeys = new Set();
+      const maxLen = Math.max(rawClientIds.length, rawCharIds.length);
+      for (let i = 0; i < maxLen; i++) {
+        const reqClientId = rawClientIds[i] || null;
+        const reqCharId = rawCharIds[i] || null;
+        if (!reqClientId && !reqCharId) continue;
+
+        const targetPeer = reqClientId ? clients.get(reqClientId) : null;
+        if (targetPeer && targetPeer.id === client.id) continue;
+        const targetChar = reqCharId
+          ? getCharacterById(reqCharId)
+          : (targetPeer ? getClientCharacter(targetPeer) : null);
+
+        const resolvedClientId = targetPeer ? targetPeer.id : reqClientId;
+        const resolvedCharId = targetChar ? targetChar.id : reqCharId;
+        const dedupeKey = resolvedClientId ? `c:${resolvedClientId}` : `ch:${resolvedCharId}`;
+        if (seenKeys.has(dedupeKey)) continue;
+        seenKeys.add(dedupeKey);
+
+        const targetName = targetPeer?.role === 'dm'
+          ? 'Game Master (GM)'
+          : (targetChar ? targetChar.name : 'Selected player');
+
+        resolved.push({
+          clientId: resolvedClientId,
+          characterId: resolvedCharId,
+          name: targetName
         });
-        broadcastPeerLanguageUpdate(client);
-        break;
       }
 
-      const targetPeer = targetClientId ? clients.get(targetClientId) : null;
-      const targetChar = targetCharacterId
-        ? getCharacterById(targetCharacterId)
-        : (targetPeer ? getClientCharacter(targetPeer) : null);
-
-      client.whisperTargetClientId = targetPeer ? targetPeer.id : targetClientId;
-      client.whisperTargetCharacterId = targetChar ? targetChar.id : targetCharacterId;
-
-      const targetName = targetPeer?.role === 'dm'
-        ? 'Game Master (GM)'
-        : (targetChar ? targetChar.name : 'Selected player');
+      client.whisperTargets = resolved;
+      syncClientWhisperFields(client);
 
       sendJson(client.ws, {
         type: 'SELF_WHISPER_UPDATED',
-        targetClientId: client.whisperTargetClientId,
-        targetCharacterId: client.whisperTargetCharacterId,
-        targetName
+        ...buildWhisperPayload(client)
       });
       broadcastPeerLanguageUpdate(client);
       break;
@@ -1207,25 +1247,25 @@ function handleMessage(client, data) {
       const requestedLangId = data.languageId || client.activeLanguageId || 'common';
       const langId = canSpeak(client.role, char, requestedLangId) ? requestedLangId : 'common';
 
+      const targets = Array.isArray(client.whisperTargets) ? client.whisperTargets : [];
       const wClientId = client.whisperTargetClientId || null;
       const wCharId = client.whisperTargetCharacterId || null;
       // Snapshot the concrete sessions allowed to read this whisper. A character
       // target is resolved to the players currently playing it, never to a
       // future player who happens to reuse the same character id.
       const wClientIds = new Set();
-      if (wClientId) wClientIds.add(wClientId);
-      if (wCharId) {
-        for (const peer of clients.values()) {
-          if (peer.joined && peer.characterId === wCharId) wClientIds.add(peer.id);
+      for (const t of targets) {
+        if (t.clientId) wClientIds.add(t.clientId);
+        if (t.characterId) {
+          for (const peer of clients.values()) {
+            if (peer.joined && peer.characterId === t.characterId) wClientIds.add(peer.id);
+          }
         }
       }
-      const isWhisper = !!(wClientId || wCharId);
-      let whisperTargetName = null;
-      if (isWhisper) {
-        const wPeer = wClientId ? clients.get(wClientId) : null;
-        const wChar = wCharId ? getCharacterById(wCharId) : (wPeer ? getClientCharacter(wPeer) : null);
-        whisperTargetName = wPeer?.role === 'dm' ? 'Game Master (GM)' : (wChar ? wChar.name : 'Recipient');
-      }
+      const isWhisper = targets.length > 0;
+      const whisperTargetName = isWhisper
+        ? targets.map((t) => t.name || 'Recipient').join(', ')
+        : null;
 
       const msg = {
         id: crypto.randomUUID(),

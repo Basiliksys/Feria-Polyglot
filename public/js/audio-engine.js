@@ -553,14 +553,14 @@ class PolyglotAudioEngine {
     chData.set(floatData);
 
     const now = this.ctx.currentTime;
-    const isFarAhead = chain.nextRelayTime > now + 2.5;
+    const isFarAhead = chain.nextRelayTime > now + 0.65;
     const hasGap = chain.nextRelayTime < now || isFarAhead;
     if (isFarAhead) {
       this.stopRelayPlayback(clientId);
     }
     if (hasGap) {
-      chain.nextRelayTime = now + 0.065;
-      const fadeLen = Math.min(24, chData.length);
+      chain.nextRelayTime = now + 0.11;
+      const fadeLen = Math.min(48, chData.length);
       for (let i = 0; i < fadeLen; i++) {
         chData[i] *= i / fadeLen;
       }
@@ -729,7 +729,7 @@ class PolyglotAudioEngine {
     this.localCompressor.release.value = 0.18;
 
     this.localMakeupGain = ctx.createGain();
-    this.localMakeupGain.gain.value = 1.25;
+    this.localMakeupGain.gain.value = 1.08;
 
     this.localDest = ctx.createMediaStreamDestination();
 

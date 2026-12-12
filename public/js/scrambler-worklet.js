@@ -385,6 +385,7 @@ class PolyglotNoiseGateProcessor extends AudioWorkletProcessor {
     this.rnOutBuf = new Float32Array(this.rnFrameSize);
     this.rnOutPos = 0;
     this.lastVadProb = 0;
+    this.smoothVad = 0;
     this.rnnoiseReady = false;
     this.rnMod = null;
     this.rnState = 0;
@@ -480,9 +481,12 @@ class PolyglotNoiseGateProcessor extends AudioWorkletProcessor {
         denoised = this.rnOutBuf[this.rnOutPos++];
         if (this.rnInPos >= this.rnFrameSize) {
           this.rnInView.set(this.rnInBuf);
-          this.lastVadProb = this.rnMod._rnnoise_process_frame(this.rnState, this.rnOutPtr, this.rnInPtr);
+          const vadProb = this.rnMod._rnnoise_process_frame(this.rnState, this.rnOutPtr, this.rnInPtr);
+          this.lastVadProb = Number.isFinite(vadProb) ? Math.max(0, Math.min(1, vadProb)) : 0;
+          this.smoothVad = this.smoothVad * 0.65 + this.lastVadProb * 0.35;
           for (let k = 0; k < this.rnFrameSize; k++) {
-            this.rnOutBuf[k] = this.rnOutView[k] / 32768;
+            const s = this.rnOutView[k] / 32768;
+            this.rnOutBuf[k] = Number.isFinite(s) ? Math.max(-1, Math.min(1, s)) : 0;
           }
           this.rnInPos = 0;
           this.rnOutPos = 0;
@@ -520,18 +524,20 @@ class PolyglotNoiseGateProcessor extends AudioWorkletProcessor {
 
     const isVoiceFrame = !isMuted && !isClickLike && rms >= effectiveThresh && (
       aiActive
-        ? this.lastVadProb >= (this.gateOpen ? 0.25 : 0.45)
+        ? this.smoothVad >= (this.gateOpen ? 0.15 : 0.35)
         : voiceRms >= effectiveThresh * 0.7
     );
 
-    const minSustainedFrames = Math.max(2, Math.round((sampleRate * 0.045) / n));
+    const minSustainedFrames = aiActive
+      ? Math.max(2, Math.round((sampleRate * 0.015) / n))
+      : Math.max(2, Math.round((sampleRate * 0.045) / n));
     if (isVoiceFrame) {
       this.aboveFrames++;
       if (this.gateOpen || this.aboveFrames >= minSustainedFrames) {
-        this.holdSamplesLeft = Math.round(sampleRate * 0.32);
+        this.holdSamplesLeft = Math.round(sampleRate * 0.45);
       }
     } else {
-      this.aboveFrames = 0;
+      this.aboveFrames = Math.max(0, this.aboveFrames - 1);
     }
 
     if (isMuted) {
@@ -547,7 +553,9 @@ class PolyglotNoiseGateProcessor extends AudioWorkletProcessor {
 
     for (let i = 0; i < n; i++) {
       this.gateGain += (targetGain - this.gateGain) * coeff;
-      const sample = outCh0[i] * this.gateGain;
+      let sample = outCh0[i] * this.gateGain;
+      if (sample > 0.92) sample = 0.92 + Math.tanh(sample - 0.92) * 0.08;
+      else if (sample < -0.92) sample = -0.92 + Math.tanh(sample + 0.92) * 0.08;
       outCh0[i] = sample;
       for (let ch = 1; ch < output.length; ch++) {
         output[ch][i] = sample;

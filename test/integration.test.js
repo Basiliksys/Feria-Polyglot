@@ -489,3 +489,85 @@ test('Live language creation, long names, character assignment, persistence, and
     liora2.ws.close();
   });
 
+test('Multi-target telepathy whispers route audio and chat to selected peers and preserve remaining targets on disconnect',
+  { timeout: 60000 }, async (t) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'feria-multi-whisper-'));
+    const port = await freePort();
+    const server = await startServer({
+      PORT: String(port),
+      HOST: '127.0.0.1',
+      STATE_DIR: dir,
+      FERIA_DM_PIN: PIN
+    });
+    t.after(async () => {
+      await stopServer(server);
+      fs.rmSync(dir, { recursive: true, force: true });
+    });
+
+    const dm = await connectClient(port);
+    const liora = await connectClient(port);
+    const adrian = await connectClient(port);
+    const amenemhet = await connectClient(port);
+
+    dm.send({ type: 'JOIN', role: 'dm', pin: PIN, relayProtocol: 2 });
+    liora.send({ type: 'JOIN', role: 'player', characterId: 'liora', relayProtocol: 2 });
+    adrian.send({ type: 'JOIN', role: 'player', characterId: 'adrian', relayProtocol: 2 });
+    amenemhet.send({ type: 'JOIN', role: 'player', characterId: 'amenemhet', relayProtocol: 2 });
+
+    const dmJoin = await dm.waitFor('JOIN_SUCCESS');
+    const lioraJoin = await liora.waitFor('JOIN_SUCCESS');
+    const adrianJoin = await adrian.waitFor('JOIN_SUCCESS');
+    const amenJoin = await amenemhet.waitFor('JOIN_SUCCESS');
+
+    const lioraBinary = [];
+    const adrianBinary = [];
+    const amenBinary = [];
+    liora.ws.on('message', (raw, isBinary) => { if (isBinary) lioraBinary.push(Buffer.from(raw)); });
+    adrian.ws.on('message', (raw, isBinary) => { if (isBinary) adrianBinary.push(Buffer.from(raw)); });
+    amenemhet.ws.on('message', (raw, isBinary) => { if (isBinary) amenBinary.push(Buffer.from(raw)); });
+
+    // DM whispers to Liora + Adrian (excluding Amenemhet)
+    dm.clear();
+    liora.clear();
+    adrian.clear();
+    amenemhet.clear();
+    dm.send({
+      type: 'SET_WHISPER_TARGET',
+      targetClientIds: [lioraJoin.clientId, adrianJoin.clientId],
+      targetCharacterIds: ['liora', 'adrian']
+    });
+    const whisperAck = await dm.waitFor('SELF_WHISPER_UPDATED');
+    assert.deepEqual(whisperAck.targetClientIds, [lioraJoin.clientId, adrianJoin.clientId]);
+    assert.equal(whisperAck.targets.length, 2);
+
+    // Chat whisper goes to Liora & Adrian, NOT Amenemhet
+    dm.send({ type: 'CHAT_MESSAGE', text: 'Secret plan for two', languageId: 'common' });
+    const lioraChat = (await liora.waitFor('CHAT_MESSAGE_NEW')).message;
+    const adrianChat = (await adrian.waitFor('CHAT_MESSAGE_NEW')).message;
+    assert.equal(lioraChat.isWhisper, true);
+    assert.equal(adrianChat.isWhisper, true);
+    assert.equal(amenemhet.count('CHAT_MESSAGE_NEW'), 0);
+
+    // Binary PCM relay also reaches Liora & Adrian, NOT Amenemhet
+    const pcm = new Int16Array(480).fill(777);
+    dm.ws.send(encodeRelayFrame({
+      senderId: dmJoin.clientId,
+      targetIds: [lioraJoin.clientId, adrianJoin.clientId, amenJoin.clientId],
+      sampleRate: 24000,
+      sequence: 1,
+      pcm
+    }));
+    await waitUntil(() => lioraBinary.length === 1 && adrianBinary.length === 1, 4000, 'multi-whisper relay');
+    assert.equal(amenBinary.length, 0);
+
+    // When Adrian disconnects, Liora remains in DM's whisper targets
+    adrian.ws.terminate();
+    const updatedAck = await dm.waitFor('SELF_WHISPER_UPDATED');
+    assert.deepEqual(updatedAck.targetClientIds, [lioraJoin.clientId]);
+    assert.equal(updatedAck.targets.length, 1);
+
+    dm.ws.close();
+    liora.ws.close();
+    amenemhet.ws.close();
+  });
+

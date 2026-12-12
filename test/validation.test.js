@@ -20,6 +20,11 @@ test('validateWsMessage accepts well-formed messages', () => {
     sampleRate: 24000
   }), null);
   assert.equal(validateWsMessage({ type: 'REVEAL_MESSAGE', messageId: 'm-1', characterId: 'ALL', percent: 50 }), null);
+  assert.equal(validateWsMessage({
+    type: 'SET_WHISPER_TARGET',
+    targetClientIds: ['c-1', 'c-2'],
+    targetCharacterIds: ['liora', null]
+  }), null);
 });
 
 test('validateWsMessage rejects malformed and oversized payloads', () => {
@@ -30,6 +35,12 @@ test('validateWsMessage rejects malformed and oversized payloads', () => {
   assert.match(validateWsMessage({ type: 'CHAT_MESSAGE', text: 'x', title: 't'.repeat(201) }), /title/);
   assert.match(validateWsMessage({ type: 'JOIN', role: 'dm' }), /PIN/);
   assert.match(validateWsMessage({ type: 'JOIN', role: 'player', characterId: 'liora', relayProtocol: 3 }), /relayProtocol/);
+  assert.match(validateWsMessage({
+    type: 'SET_WHISPER_TARGET', targetClientIds: ['../bad']
+  }), /targetClientIds/);
+  assert.match(validateWsMessage({
+    type: 'SET_WHISPER_TARGET', targetClientIds: Array.from({ length: 17 }, (_, i) => `c-${i}`)
+  }), /targetClientIds/);
   assert.match(validateWsMessage({
     type: 'AUDIO_RELAY_CHUNK', pcmBase64: 'AAAA', targetClientIds: [], sampleRate: 24000
   }), /relay targets/);

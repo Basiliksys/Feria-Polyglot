@@ -75,6 +75,15 @@ function validateWsMessage(data) {
       if (data.targetCharacterId !== null && data.targetCharacterId !== undefined && !isId(data.targetCharacterId)) {
         return 'Invalid targetCharacterId';
       }
+      if (data.targetClientIds !== undefined &&
+          (!Array.isArray(data.targetClientIds) || data.targetClientIds.length > 16 || !data.targetClientIds.every(isId))) {
+        return 'Invalid targetClientIds';
+      }
+      if (data.targetCharacterIds !== undefined &&
+          (!Array.isArray(data.targetCharacterIds) || data.targetCharacterIds.length > 16 ||
+            !data.targetCharacterIds.every((id) => id === null || isId(id)))) {
+        return 'Invalid targetCharacterIds';
+      }
       return null;
 
     case 'CHAT_MESSAGE':
