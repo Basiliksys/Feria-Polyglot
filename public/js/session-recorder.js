@@ -171,6 +171,7 @@
       this.BlobCtor = options.BlobCtor || (typeof Blob !== 'undefined' ? Blob : null);
       this.now = options.now || (() => Date.now());
       this.store = options.store || null;
+      this.onCheckpoint = typeof options.onCheckpoint === 'function' ? options.onCheckpoint : null;
       this.checkpointIntervalMs = Number(options.checkpointIntervalMs) > 0 ? Number(options.checkpointIntervalMs) : 30000;
       this.checkpointTimer = null;
       this.checkpointInFlight = null;
@@ -188,12 +189,16 @@
       this.flushedChunkCount = 0;
       this.totalBytes = 0;
       this.recording = false;
+      this.paused = false;
+      this.pausedAtMs = 0;
+      this.pausedMsTotal = 0;
       this.startedAtMs = 0;
       this.startedAt = null;
       this.mimeType = '';
       this.participants = [];
       this.speakerEvents = [];
       this.chronicle = [];
+      this.markers = [];
       this.lastSpeakerState = new Map();
       this.filenames = null;
     }
@@ -202,9 +207,51 @@
       return this.recording;
     }
 
+    isPaused() {
+      return this.paused;
+    }
+
+    getRecordedMs() {
+      if (!this.startedAtMs) return 0;
+      const effectiveNow = this.paused ? this.pausedAtMs : this.now();
+      return Math.max(0, effectiveNow - this.startedAtMs - this.pausedMsTotal);
+    }
+
     getElapsedSeconds() {
       if (!this.recording || !this.startedAtMs) return 0;
-      return Math.max(0, Math.floor((this.now() - this.startedAtMs) / 1000));
+      return Math.floor(this.getRecordedMs() / 1000);
+    }
+
+    pause() {
+      if (!this.recording || this.paused || !this.mediaRecorder) return false;
+      if (typeof this.mediaRecorder.pause === 'function') {
+        try { this.mediaRecorder.pause(); } catch {}
+      }
+      this.paused = true;
+      this.pausedAtMs = this.now();
+      return true;
+    }
+
+    resume() {
+      if (!this.recording || !this.paused || !this.mediaRecorder) return false;
+      this.pausedMsTotal += Math.max(0, this.now() - this.pausedAtMs);
+      this.pausedAtMs = 0;
+      this.paused = false;
+      if (typeof this.mediaRecorder.resume === 'function') {
+        try { this.mediaRecorder.resume(); } catch {}
+      }
+      return true;
+    }
+
+    addMarker({ category = 'important', note = '' } = {}) {
+      if (!this.recording) return null;
+      const marker = {
+        t: Number((this.getRecordedMs() / 1000).toFixed(2)),
+        category: String(category || 'important'),
+        note: String(note || '').trim()
+      };
+      this.markers.push(marker);
+      return marker;
     }
 
     start({ stream, participants = [], mimeType } = {}) {
@@ -264,10 +311,11 @@
         this.totalBytes += Number(blob?.size || 0);
         this.flushedChunkCount += 1;
       }
+      const savedAt = new Date(this.now()).toISOString();
       await this.store.saveSessionMeta({
         id: this.sessionId,
         startedAt: this.startedAt,
-        updatedAt: new Date(this.now()).toISOString(),
+        updatedAt: savedAt,
         durationSec: this.getElapsedSeconds(),
         mimeType: this.mimeType || 'audio/webm',
         audioFilename: this.filenames.audioFilename,
@@ -275,9 +323,19 @@
         participants: this.participants,
         speakerEvents: this.speakerEvents,
         chronicle: this.chronicle,
+        markers: this.markers,
         chunkCount: this.flushedChunkCount,
         totalBytes: this.totalBytes
       });
+      if (this.onCheckpoint) {
+        try {
+          this.onCheckpoint({
+            chunkCount: this.flushedChunkCount,
+            totalBytes: this.totalBytes,
+            savedAt
+          });
+        } catch {}
+      }
       return true;
     }
 
@@ -291,7 +349,7 @@
       isWhisper = false,
       whisperTarget = null
     } = {}) {
-      if (!this.recording) return;
+      if (!this.recording || this.paused) return;
       const key = clientId || speaker || 'unknown';
       const active = !!speaking;
       const prev = this.lastSpeakerState.get(key);
@@ -310,7 +368,7 @@
         isWhisper: !!isWhisper,
         whisperTarget: whisperTarget || null
       });
-      const t = Number(Math.max(0, (this.now() - this.startedAtMs) / 1000).toFixed(2));
+      const t = Number((this.getRecordedMs() / 1000).toFixed(2));
       this.speakerEvents.push({
         t,
         clientId: clientId || null,
@@ -334,7 +392,7 @@
       whisperTarget = null
     } = {}) {
       if (!this.recording || !text) return;
-      const t = Number(Math.max(0, (this.now() - this.startedAtMs) / 1000).toFixed(2));
+      const t = Number((this.getRecordedMs() / 1000).toFixed(2));
       this.chronicle.push({
         t,
         speaker: speaker || 'Unknown',
@@ -363,7 +421,12 @@
 
       const recorder = this.mediaRecorder;
       const stoppedAtMs = this.now();
-      const durationSec = Number(Math.max(0, (stoppedAtMs - this.startedAtMs) / 1000).toFixed(2));
+      if (this.paused) {
+        this.pausedMsTotal += Math.max(0, stoppedAtMs - this.pausedAtMs);
+        this.pausedAtMs = 0;
+        this.paused = false;
+      }
+      const durationSec = Number((this.getRecordedMs() / 1000).toFixed(2));
       const { audioFilename, metaFilename } = this.filenames || buildSessionFilenames(new Date(this.startedAtMs));
       const activeSessionId = this.sessionId;
 
@@ -399,7 +462,8 @@
         mimeType: this.mimeType || 'audio/webm',
         participants: this.participants,
         speakerEvents: this.speakerEvents,
-        chronicle: this.chronicle
+        chronicle: this.chronicle,
+        markers: this.markers
       };
 
       this.recording = false;
@@ -433,7 +497,8 @@
         mimeType,
         participants: session.participants || [],
         speakerEvents: session.speakerEvents || [],
-        chronicle: session.chronicle || []
+        chronicle: session.chronicle || [],
+        markers: session.markers || []
       };
 
       return {

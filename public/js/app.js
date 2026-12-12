@@ -37,7 +37,10 @@
     ? new window.FeriaSessionRecorderUtils.SessionRecordingStore()
     : null;
   const sessionRecorder = window.FeriaSessionRecorder
-    ? new window.FeriaSessionRecorder({ store: recordingStore })
+    ? new window.FeriaSessionRecorder({
+      store: recordingStore,
+      onCheckpoint: ({ totalBytes }) => updateRecordSavedBadge(totalBytes)
+    })
     : null;
   let pendingRecoverySessionId = null;
   let recordTimerInterval = null;
@@ -855,18 +858,99 @@
     audioEngine.setDmHearAsGibberish(e.target.checked);
   });
 
+  function updateRecordSavedBadge(totalBytes) {
+    const badge = $('dmRecordSavedBadge');
+    if (!badge) return;
+    const mb = (Math.max(0, Number(totalBytes) || 0) / (1024 * 1024)).toFixed(1);
+    badge.textContent = `✓ ${mb} MB`;
+  }
+
+  function updateRecordPauseUi(isPaused) {
+    const bar = $('dmRecordBar');
+    const icon = $('dmRecordPauseIcon');
+    const label = $('dmRecordPauseLabel');
+    if (bar) bar.classList.toggle('paused', isPaused);
+    if (icon) icon.textContent = isPaused ? '▶' : '‖';
+    if (label) label.textContent = t(isPaused ? 'dm_record_resume' : 'dm_record_pause');
+  }
+
   function updateRecordUi(isRecording) {
     const btn = $('dmRecordBtn');
     const label = $('dmRecordLabel');
     const timer = $('dmRecordTimer');
+    const bar = $('dmRecordBar');
     if (!btn || !label || !timer) return;
     btn.classList.toggle('recording', isRecording);
     label.textContent = t(isRecording ? 'dm_record_stop' : 'dm_record_start');
     timer.classList.toggle('hidden', !isRecording);
+    if (bar) bar.classList.toggle('hidden', !isRecording);
     if (!isRecording) {
       timer.textContent = '00:00:00';
+      updateRecordSavedBadge(0);
+      updateRecordPauseUi(false);
+      const countEl = $('dmRecordMarkerCount');
+      if (countEl) countEl.textContent = '0';
     }
   }
+
+  function pinRecordMarker(category) {
+    if (!sessionRecorder || !sessionRecorder.isRecording()) return;
+    const noteInput = $('dmRecordNoteInput');
+    const note = noteInput ? noteInput.value.trim() : '';
+    const marker = sessionRecorder.addMarker({ category, note });
+    if (!marker) return;
+    if (noteInput) noteInput.value = '';
+    const countEl = $('dmRecordMarkerCount');
+    if (countEl) countEl.textContent = String(sessionRecorder.markers.length);
+    const formatClock = window.FeriaSessionRecorderUtils?.formatDurationClock || ((s) => `${s}s`);
+    const catKey = `dm_marker_${category}`;
+    const catLabel = t(catKey) !== catKey ? t(catKey) : category;
+    showToast(t('dm_marker_pinned', { cat: catLabel, time: formatClock(marker.t) }));
+  }
+
+  function toggleRecordPause() {
+    if (!sessionRecorder || !sessionRecorder.isRecording()) return;
+    if (sessionRecorder.isPaused()) {
+      sessionRecorder.resume();
+      updateRecordPauseUi(false);
+    } else {
+      sessionRecorder.pause();
+      updateRecordPauseUi(true);
+    }
+  }
+
+  $('dmRecordPauseBtn')?.addEventListener('click', toggleRecordPause);
+
+  document.querySelectorAll('.record-marker-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      pinRecordMarker(btn.dataset.markerCat || 'important');
+    });
+  });
+
+  $('dmRecordNoteForm')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    pinRecordMarker('important');
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (state.role !== 'dm' || !sessionRecorder || !sessionRecorder.isRecording()) return;
+    if (!e.altKey || e.ctrlKey || e.metaKey) return;
+    const tag = document.activeElement?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    const codeMap = {
+      Digit1: 'combat',
+      Digit2: 'loot',
+      Digit3: 'quest',
+      Digit4: 'important'
+    };
+    if (codeMap[e.code]) {
+      e.preventDefault();
+      pinRecordMarker(codeMap[e.code]);
+    } else if (e.code === 'KeyP') {
+      e.preventDefault();
+      toggleRecordPause();
+    }
+  });
 
   $('dmRecordBtn')?.addEventListener('click', async () => {
     if (!sessionRecorder) return;

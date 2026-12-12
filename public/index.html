@@ -256,6 +256,28 @@
       </div>
     </header>
 
+    <!-- Live GM Session Record Bar (visible only while recording) -->
+    <div id="dmRecordBar" class="record-bar hidden">
+      <div class="record-bar-left">
+        <button id="dmRecordPauseBtn" type="button" class="btn btn-ghost btn-sm" title="Pause or resume recording (Alt+P)" data-i18n-title="dm_record_pause_title">
+          <span id="dmRecordPauseIcon" aria-hidden="true">‖</span>
+          <span id="dmRecordPauseLabel" data-i18n="dm_record_pause">Pause</span>
+        </button>
+        <span id="dmRecordSavedBadge" class="record-saved-badge" title="Auto-saved in browser IndexedDB" data-i18n-title="dm_record_saved_badge_title">✓ 0.0 MB</span>
+        <span id="dmRecordMarkerCount" class="record-marker-count" title="Pinned markers">0</span>
+      </div>
+      <div class="record-bar-markers">
+        <button type="button" class="btn btn-sm btn-ghost record-marker-btn" data-marker-cat="combat" title="Mark combat (Alt+1)" data-i18n-title="dm_marker_combat_title">† <span data-i18n="dm_marker_combat">Combat</span></button>
+        <button type="button" class="btn btn-sm btn-ghost record-marker-btn" data-marker-cat="loot" title="Mark loot (Alt+2)" data-i18n-title="dm_marker_loot_title">✦ <span data-i18n="dm_marker_loot">Loot</span></button>
+        <button type="button" class="btn btn-sm btn-ghost record-marker-btn" data-marker-cat="quest" title="Mark quest (Alt+3)" data-i18n-title="dm_marker_quest_title">◈ <span data-i18n="dm_marker_quest">Quest</span></button>
+        <button type="button" class="btn btn-sm btn-ghost record-marker-btn" data-marker-cat="important" title="Mark important moment (Alt+4)" data-i18n-title="dm_marker_important_title">◉ <span data-i18n="dm_marker_important">Important</span></button>
+      </div>
+      <form id="dmRecordNoteForm" class="record-note-form">
+        <input type="text" id="dmRecordNoteInput" maxlength="160" placeholder="Quick note (Enter or click tag)..." data-i18n-placeholder="dm_marker_note_placeholder" />
+        <button type="submit" class="btn btn-sm btn-brass" data-i18n="dm_marker_add_btn">+ Pin</button>
+      </form>
+    </div>
+
     <!-- Active Non-Common Language Warning Bar -->
     <div id="activeLangBanner" class="active-lang-banner hidden">
       <div class="active-lang-banner-text">

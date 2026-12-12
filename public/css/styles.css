@@ -623,6 +623,59 @@ input:focus, select:focus, textarea:focus {
   50% { box-shadow: 0 0 0 5px rgba(185, 56, 56, 0); }
 }
 
+.record-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 14px;
+  border-radius: 6px;
+  background: rgba(185, 56, 56, 0.11);
+  border: 1px solid rgba(185, 56, 56, 0.45);
+  font-size: 0.85rem;
+}
+
+.record-bar.paused {
+  background: rgba(200, 157, 84, 0.12);
+  border-color: var(--tarnished-brass);
+}
+
+.record-bar-left,
+.record-bar-markers {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.record-saved-badge,
+.record-marker-count {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+  font-size: 0.78rem;
+  padding: 3px 8px;
+  border-radius: 4px;
+  background: var(--wrought-lead);
+  border: 1px solid var(--border-lead);
+  color: var(--parchment-dim);
+}
+
+.record-note-form {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 220px;
+  max-width: 360px;
+}
+
+.record-note-form input {
+  flex: 1;
+  min-width: 120px;
+  padding: 5px 9px;
+  font-size: 0.82rem;
+}
+
 /* Status & Reply Banners */
 .active-lang-banner {
   display: flex;

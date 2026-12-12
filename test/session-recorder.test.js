@@ -334,3 +334,75 @@ test('FeriaSessionRecorder.recoverSession rebuilds audioBlob and metadata after 
   assert.equal(recovered.meta.chronicle.length, 1);
   assert.equal(recovered.meta.chronicle[0].text, 'Таверна Чорна Митниця');
 });
+
+test('FeriaSessionRecorder pause/resume excludes paused time and persists GM markers', async () => {
+  const store = createInMemoryRecordingStore();
+  let clock = 5000000;
+  const checkpoints = [];
+
+  class MockMediaRecorder {
+    static isTypeSupported() { return true; }
+    constructor(_stream, opts) {
+      this.mimeType = opts.mimeType || 'audio/webm';
+      this.state = 'inactive';
+      this.ondataavailable = null;
+      this.onstop = null;
+      this.pauseCalls = 0;
+      this.resumeCalls = 0;
+    }
+    start() { this.state = 'recording'; }
+    pause() { this.state = 'paused'; this.pauseCalls += 1; }
+    resume() { this.state = 'recording'; this.resumeCalls += 1; }
+    emitChunk(bytes) {
+      if (this.ondataavailable) this.ondataavailable({ data: { size: bytes.length, bytes } });
+    }
+    stop() { this.state = 'inactive'; if (this.onstop) this.onstop(); }
+  }
+  class MockBlob {
+    constructor(parts, opts) { this.parts = parts; this.type = opts?.type || ''; }
+  }
+
+  const recorder = new FeriaSessionRecorder({
+    MediaRecorderCtor: MockMediaRecorder,
+    BlobCtor: MockBlob,
+    store,
+    onCheckpoint: (info) => checkpoints.push(info),
+    checkpointIntervalMs: 60000,
+    now: () => clock
+  });
+
+  recorder.start({ stream: { id: 's' }, participants: [{ name: 'Двалин' }] });
+  clock += 10000;
+  const m1 = recorder.addMarker({ category: 'combat', note: 'Скелети біля урвища' });
+  assert.equal(m1.t, 10);
+
+  assert.equal(recorder.pause(), true);
+  assert.equal(recorder.isPaused(), true);
+  clock += 60000; // 60s break should not count
+  assert.equal(recorder.getElapsedSeconds(), 10);
+  // Speaker events while paused are ignored
+  recorder.logSpeakerEvent({ clientId: 'p1', speaker: 'Двалин', speaking: true });
+
+  assert.equal(recorder.resume(), true);
+  assert.equal(recorder.isPaused(), false);
+  clock += 5000; // total active = 15s
+  assert.equal(recorder.getElapsedSeconds(), 15);
+  const m2 = recorder.addMarker({ category: 'loot', note: 'Релікварій Наякес' });
+  assert.equal(m2.t, 15);
+
+  recorder.mediaRecorder.emitChunk('abc');
+  await recorder.flushCheckpoint();
+  assert.equal(checkpoints.length, 1);
+  assert.equal(checkpoints[0].totalBytes, 3);
+
+  const pending = await store.listPendingSessions();
+  const recovered = await FeriaSessionRecorder.recoverSession(store, pending[0].id, MockBlob);
+  assert.equal(recovered.meta.markers.length, 2);
+
+  const result = await recorder.stop();
+  assert.equal(result.meta.durationSec, 15);
+  assert.equal(result.meta.speakerEvents.length, 0);
+  assert.equal(result.meta.markers.length, 2);
+  assert.equal(result.meta.markers[0].category, 'combat');
+  assert.equal(result.meta.markers[1].note, 'Релікварій Наякес');
+});
