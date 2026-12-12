@@ -33,6 +33,8 @@
   };
 
   const audioEngine = new window.PolyglotAudioEngine();
+  const sessionRecorder = window.FeriaSessionRecorder ? new window.FeriaSessionRecorder() : null;
+  let recordTimerInterval = null;
   const { t, langName, applyDom, setLang, getLang } = window.FeriaI18n;
 
   const state = {
@@ -408,7 +410,11 @@
     setSessionStatus('offline', 'session_offline_left');
   }
 
-  window.addEventListener('beforeunload', () => {
+  window.addEventListener('beforeunload', (e) => {
+    if (sessionRecorder && sessionRecorder.isRecording()) {
+      e.preventDefault();
+      e.returnValue = t('dm_record_leave_warn');
+    }
     if (state.clientId) sendCleanLeave();
   });
 
@@ -444,6 +450,7 @@
           $('dmHandoutControls').classList.remove('hidden');
           $('clearChatBtn').classList.remove('hidden');
           $('dmHearGibberishWrap').classList.remove('hidden');
+          $('dmRecordWrap').classList.remove('hidden');
           if (msg.fullStateSnapshot) {
             state.latestSnapshot = msg.fullStateSnapshot;
             checkAndOfferDmBackup(msg.fullStateSnapshot);
@@ -583,6 +590,20 @@
           peer.isSpeaking = msg.isSpeaking;
           peer.speakingLevel = msg.speakingLevel;
           updatePeerSpeakingDom(peer);
+          if (sessionRecorder && sessionRecorder.isRecording()) {
+            const peerLang = getLanguage(peer.languageId);
+            const whisperTargetPeer = peer.whisperTargetId ? state.peers.get(peer.whisperTargetId) : null;
+            sessionRecorder.logSpeakerEvent({
+              clientId: peer.clientId,
+              speaker: peer.displayName || peer.characterId || peer.clientId,
+              characterId: peer.characterId || null,
+              speaking: !!peer.isSpeaking,
+              languageId: peer.languageId || 'common',
+              languageName: peer.languageName || peerLang?.name || 'Common',
+              isWhisper: !!peer.whisperTargetId,
+              whisperTarget: whisperTargetPeer?.displayName || peer.whisperTargetId || null
+            });
+          }
           if (peer.isSpeaking) {
             audioEngine.ensureRunning?.();
             checkReplyPromptForPeer(peer);
@@ -605,6 +626,17 @@
       case 'CHAT_MESSAGE_NEW':
         state.messages.push(msg.message);
         renderChatMessages();
+        if (sessionRecorder && sessionRecorder.isRecording() && msg.message) {
+          sessionRecorder.logChronicleEvent({
+            speaker: msg.message.senderName || 'Unknown',
+            characterId: msg.message.senderCharacterId || null,
+            languageId: msg.message.originalLanguageId || msg.message.languageId || 'common',
+            languageName: msg.message.originalLanguageName || msg.message.languageName || 'Common',
+            text: msg.message.text || '',
+            isWhisper: !!msg.message.isWhisper,
+            whisperTarget: msg.message.whisperTargetName || null
+          });
+        }
         if (msg.message.isHandout) {
           openHandoutModal(msg.message);
         }
@@ -704,6 +736,20 @@
         }
         const selfCard = document.querySelector('.peer-card.self-card');
         if (selfCard) selfCard.classList.toggle('speaking', isSpeaking);
+        if (sessionRecorder && sessionRecorder.isRecording()) {
+          const selfLang = getLanguage(state.activeLanguageId);
+          const whisperPeer = state.whisperTargetId ? state.peers.get(state.whisperTargetId) : null;
+          sessionRecorder.logSpeakerEvent({
+            clientId: state.clientId || 'dm-self',
+            speaker: state.character?.name || 'Game Master',
+            characterId: state.character?.id || 'dm',
+            speaking: !!isSpeaking,
+            languageId: state.activeLanguageId || 'common',
+            languageName: selfLang?.name || 'Common',
+            isWhisper: !!state.whisperTargetId,
+            whisperTarget: whisperPeer?.displayName || state.whisperTargetId || null
+          });
+        }
       };
 
       audioEngine.onAudioRelayChunk = (pcmInt16, sampleRate) => {
@@ -800,6 +846,73 @@
 
   $('dmHearGibberishToggle').addEventListener('change', (e) => {
     audioEngine.setDmHearAsGibberish(e.target.checked);
+  });
+
+  function updateRecordUi(isRecording) {
+    const btn = $('dmRecordBtn');
+    const label = $('dmRecordLabel');
+    const timer = $('dmRecordTimer');
+    if (!btn || !label || !timer) return;
+    btn.classList.toggle('recording', isRecording);
+    label.textContent = t(isRecording ? 'dm_record_stop' : 'dm_record_start');
+    timer.classList.toggle('hidden', !isRecording);
+    if (!isRecording) {
+      timer.textContent = '00:00:00';
+    }
+  }
+
+  $('dmRecordBtn')?.addEventListener('click', async () => {
+    if (!sessionRecorder) return;
+    if (sessionRecorder.isRecording()) {
+      if (recordTimerInterval) {
+        clearInterval(recordTimerInterval);
+        recordTimerInterval = null;
+      }
+      const result = await sessionRecorder.stop();
+      audioEngine.stopRecordingTap();
+      updateRecordUi(false);
+      if (result) {
+        window.FeriaSessionRecorder.triggerDownloads(result);
+        showToast(t('dm_record_saved', { audio: result.audioFilename }));
+      }
+      return;
+    }
+
+    if (typeof MediaRecorder === 'undefined') {
+      showToast(t('dm_record_unsupported'));
+      return;
+    }
+
+    try {
+      const stream = await audioEngine.getRecordingStream();
+      const participants = [
+        {
+          clientId: state.clientId || 'dm-self',
+          name: state.character?.name || 'Game Master',
+          characterId: state.character?.id || 'dm',
+          role: state.role || 'dm'
+        },
+        ...[...state.peers.values()].map((p) => ({
+          clientId: p.clientId,
+          name: p.displayName || p.characterId || p.clientId,
+          characterId: p.characterId || null,
+          role: p.role || 'player'
+        }))
+      ];
+      sessionRecorder.start({ stream, participants });
+      updateRecordUi(true);
+      const formatClock = window.FeriaSessionRecorderUtils?.formatDurationClock || ((s) => `${s}s`);
+      recordTimerInterval = setInterval(() => {
+        const timer = $('dmRecordTimer');
+        if (timer && sessionRecorder.isRecording()) {
+          timer.textContent = formatClock(sessionRecorder.getElapsedSeconds());
+        }
+      }, 1000);
+    } catch (err) {
+      audioEngine.stopRecordingTap();
+      updateRecordUi(false);
+      showToast(err?.message || t('dm_record_unsupported'));
+    }
   });
 
   function applyNoiseGatePct(pct) {

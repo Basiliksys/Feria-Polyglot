@@ -15,6 +15,8 @@ class PolyglotAudioEngine {
     this.selfMonitorChain = null;
     this.keepAliveAudioEl = null;
     this.keepAliveDest = null;
+    this.recordDest = null;
+    this.recordLocalConnected = false;
 
     this.rawLocalStream = null;
     this.gatedLocalStream = null;
@@ -384,14 +386,71 @@ class PolyglotAudioEngine {
       userVolume: 1.0,
       userMuted: false,
       whisperMuted: false,
+      recordTapConnected: false,
       nextRelayTime: 0,
       // Scheduled relay buffers must be cancellable when direct audio takes
       // over, otherwise the same phrase is heard twice (echo / "loop").
       relaySources: new Set()
     };
 
+    if (this.recordDest && !options.dedicatedBus) {
+      try {
+        lpFilter.connect(this.recordDest);
+        chain.recordTapConnected = true;
+      } catch {}
+    }
+
     this.applyChainState(chain, initialMode, initialPreset);
     return chain;
+  }
+
+  ensureRecordDestination() {
+    if (!this.recordDest && this.ctx) {
+      this.recordDest = this.ctx.createMediaStreamDestination();
+    }
+    return this.recordDest;
+  }
+
+  /**
+   * Returns a mixed MediaStream of local mic + all remote peers' pre-DSP clean
+   * audio so GM session recordings are always intelligible regardless of language
+   * scrambling or local muting.
+   */
+  async getRecordingStream() {
+    await this.ensureInitialized();
+    const dest = this.ensureRecordDestination();
+    if (this.localMakeupGain && !this.recordLocalConnected) {
+      try {
+        this.localMakeupGain.connect(dest);
+        this.recordLocalConnected = true;
+      } catch {}
+    }
+    for (const chain of this.peerChains.values()) {
+      if (!chain.dedicatedBus && chain.lpFilter && !chain.recordTapConnected) {
+        try {
+          chain.lpFilter.connect(dest);
+          chain.recordTapConnected = true;
+        } catch {}
+      }
+    }
+    return dest.stream;
+  }
+
+  stopRecordingTap() {
+    const dest = this.recordDest;
+    if (dest) {
+      if (this.localMakeupGain && this.recordLocalConnected) {
+        try { this.localMakeupGain.disconnect(dest); } catch {}
+      }
+      for (const chain of this.peerChains.values()) {
+        if (chain.lpFilter && chain.recordTapConnected) {
+          try { chain.lpFilter.disconnect(dest); } catch {}
+        }
+        chain.recordTapConnected = false;
+      }
+    }
+    this.recordLocalConnected = false;
+    this.recordDest = null;
   }
 
   syncChainOutputGain(chain) {
@@ -739,6 +798,12 @@ class PolyglotAudioEngine {
     this.localGateWorklet.connect(this.localCompressor);
     this.localCompressor.connect(this.localMakeupGain);
     this.localMakeupGain.connect(this.localDest);
+    if (this.recordDest) {
+      try {
+        this.localMakeupGain.connect(this.recordDest);
+        this.recordLocalConnected = true;
+      } catch {}
+    }
 
     // Relay capture tap retained on `this` so GC never collects it while active.
     // The worklet encodes PCM off the main thread and transfers 20 ms Int16 chunks.
@@ -812,6 +877,7 @@ class PolyglotAudioEngine {
     this.localCompressor = null;
     this.localMakeupGain = null;
     this.localDest = null;
+    this.recordLocalConnected = false;
     this.gatedLocalStream = null;
     this.localGateOpen = false;
   }
