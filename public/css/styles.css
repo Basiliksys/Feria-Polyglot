@@ -1662,7 +1662,36 @@ input:focus, select:focus, textarea:focus {
   color: var(--bright-brass);
 }
 
+.record-reminder-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 18px;
+  background: linear-gradient(90deg, rgba(200, 157, 84, 0.16), rgba(32, 24, 16, 0.92));
+  border-bottom: 1px solid var(--border-brass);
+  color: var(--parchment-ink);
+  font-size: 0.88rem;
+}
+
+.record-reminder-text {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.record-reminder-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
 @media (max-width: 640px) {
+  .record-reminder-banner {
+    flex-wrap: wrap;
+    padding: 8px 12px;
+  }
   .lobby-modal, .builder-modal, .handout-modal-card {
     padding: 20px 16px;
   }

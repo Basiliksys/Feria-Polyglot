@@ -278,6 +278,18 @@
       </form>
     </div>
 
+    <!-- GM Recording Reminder Banner (shown on join until dismissed or recording started) -->
+    <div id="dmRecordReminderBanner" class="record-reminder-banner hidden" role="status">
+      <div class="record-reminder-text">
+        <span aria-hidden="true">◉</span>
+        <span data-i18n="dm_record_reminder_text">Session recording is off — start recording so the chronicle captures this game.</span>
+      </div>
+      <div class="record-reminder-actions">
+        <button id="dmRecordReminderStartBtn" type="button" class="btn btn-sm btn-brass" data-i18n="dm_record_reminder_start">Start recording</button>
+        <button id="dmRecordReminderDismissBtn" type="button" class="btn btn-sm btn-ghost" data-i18n="dm_record_reminder_dismiss">Dismiss</button>
+      </div>
+    </div>
+
     <!-- Active Non-Common Language Warning Bar -->
     <div id="activeLangBanner" class="active-lang-banner hidden">
       <div class="active-lang-banner-text">

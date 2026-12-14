@@ -84,6 +84,7 @@
     replyPromptTimer: null,
     replyPromptDismissed: new Map(), // clientId -> languageId whose prompt was dismissed
     whisperTargets: [], // [{ clientId, characterId, name }]
+    recordReminderDismissed: false,
     latestSnapshot: null,
     pendingBackupSnapshot: null,
     dmLastRevealedTarget: 'ALL',
@@ -461,6 +462,7 @@
           $('dmHearGibberishWrap').classList.remove('hidden');
           $('dmRecordWrap').classList.remove('hidden');
           checkPendingRecordingRecovery();
+          updateRecordReminderBanner();
           if (msg.fullStateSnapshot) {
             state.latestSnapshot = msg.fullStateSnapshot;
             checkAndOfferDmBackup(msg.fullStateSnapshot);
@@ -874,12 +876,31 @@
     if (label) label.textContent = t(isPaused ? 'dm_record_resume' : 'dm_record_pause');
   }
 
+  function updateRecordReminderBanner() {
+    const banner = $('dmRecordReminderBanner');
+    if (!banner) return;
+    const active = !!(sessionRecorder && sessionRecorder.isRecording());
+    const show = state.role === 'dm' && !state.recordReminderDismissed && !active;
+    banner.classList.toggle('hidden', !show);
+  }
+
+  $('dmRecordReminderStartBtn')?.addEventListener('click', () => {
+    $('dmRecordBtn')?.click();
+  });
+
+  $('dmRecordReminderDismissBtn')?.addEventListener('click', () => {
+    state.recordReminderDismissed = true;
+    updateRecordReminderBanner();
+  });
+
   function updateRecordUi(isRecording) {
     const btn = $('dmRecordBtn');
     const label = $('dmRecordLabel');
     const timer = $('dmRecordTimer');
     const bar = $('dmRecordBar');
     if (!btn || !label || !timer) return;
+    if (isRecording) state.recordReminderDismissed = true;
+    updateRecordReminderBanner();
     btn.classList.toggle('recording', isRecording);
     label.textContent = t(isRecording ? 'dm_record_stop' : 'dm_record_start');
     timer.classList.toggle('hidden', !isRecording);
