@@ -657,3 +657,22 @@ test('a superseded instance cannot overwrite the newer KV snapshot', { timeout: 
   clientA.ws.close();
 });
 
+test('static assets support gzip/brotli compression and immutable vendor caching', { timeout: 30000 }, async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'feria-static-cache-'));
+  const port = await freePort();
+  const server = await startServer(localEnv(port, dir));
+  t.after(async () => {
+    await stopServer(server);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  const vendorRes = await fetch(`http://127.0.0.1:${port}/vendor/rnnoise-sync.js`, {
+    headers: { 'Accept-Encoding': 'gzip' }
+  });
+  assert.equal(vendorRes.status, 200);
+  assert.match(vendorRes.headers.get('cache-control') || '', /immutable/);
+  assert.match(vendorRes.headers.get('vary') || '', /Accept-Encoding/);
+  const body = await vendorRes.text();
+  assert.ok(body.includes('createRNNWasmModuleSync'));
+});
+

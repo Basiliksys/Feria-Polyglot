@@ -1,7 +1,9 @@
 const express = require('express');
+const fs = require('fs');
 const http = require('http');
 const path = require('path');
 const crypto = require('crypto');
+const zlib = require('zlib');
 const { WebSocketServer, WebSocket } = require('ws');
 const {
   SCRIPT_ALPHABETS,
@@ -712,7 +714,66 @@ app.use('/api', (_req, res, next) => {
   res.set('Cache-Control', 'no-store');
   next();
 });
-app.use(express.static(path.join(__dirname, 'public')));
+const PUBLIC_DIR = path.resolve(__dirname, 'public');
+const COMPRESSIBLE_MIME = {
+  '.js': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.html': 'text/html; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.json': 'application/json; charset=utf-8'
+};
+const compressedAssetCache = new Map();
+
+app.use((req, res, next) => {
+  if (req.method !== 'GET' && req.method !== 'HEAD') return next();
+  if (req.path.startsWith('/api/')) return next();
+  const relPath = req.path === '/' ? 'index.html' : req.path.replace(/^\/+/, '');
+  const ext = path.extname(relPath).toLowerCase();
+  const mime = COMPRESSIBLE_MIME[ext];
+  if (!mime) return next();
+
+  const resolved = path.resolve(PUBLIC_DIR, relPath);
+  if (resolved !== PUBLIC_DIR && !resolved.startsWith(PUBLIC_DIR + path.sep)) return next();
+
+  fs.stat(resolved, (statErr, stat) => {
+    if (statErr || !stat.isFile()) return next();
+    const isVendor = relPath.startsWith('vendor/');
+    res.set('Cache-Control', isVendor ? 'public, max-age=31536000, immutable' : 'public, max-age=0, must-revalidate');
+    res.set('Vary', 'Accept-Encoding');
+
+    const accept = String(req.headers['accept-encoding'] || '');
+    const encoding = /\bbr\b/i.test(accept) ? 'br' : (/\bgzip\b/i.test(accept) ? 'gzip' : null);
+    if (!encoding) return next();
+
+    const cacheKey = `${resolved}:${stat.mtimeMs}:${encoding}`;
+    const cached = compressedAssetCache.get(cacheKey);
+    const sendCompressed = (buf) => {
+      res.set('Content-Type', mime);
+      res.set('Content-Encoding', encoding);
+      res.set('Content-Length', String(buf.length));
+      if (req.method === 'HEAD') return res.status(200).end();
+      return res.status(200).send(buf);
+    };
+    if (cached) return sendCompressed(cached);
+
+    fs.readFile(resolved, (readErr, raw) => {
+      if (readErr) return next();
+      const compressFn = encoding === 'br'
+        ? (buf, cb) => zlib.brotliCompress(buf, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 5 } }, cb)
+        : (buf, cb) => zlib.gzip(buf, { level: 6 }, cb);
+      compressFn(raw, (compErr, compressed) => {
+        if (compErr) return next();
+        if (compressedAssetCache.size >= 32) {
+          compressedAssetCache.delete(compressedAssetCache.keys().next().value);
+        }
+        compressedAssetCache.set(cacheKey, compressed);
+        sendCompressed(compressed);
+      });
+    });
+  });
+});
+
+app.use(express.static(PUBLIC_DIR));
 
 app.get('/api/health', (_req, res) => {
   const info = store.status();
@@ -1474,12 +1535,6 @@ function handleMessage(client, data) {
       }
       saveState();
       broadcastStateSync({ includeMessages: false });
-      // Also update speaking language permissions for peers
-      for (const peer of clients.values()) {
-        if (peer.joined && peer.characterId === char.id) {
-          broadcastPeerLanguageUpdate(peer);
-        }
-      }
       break;
     }
 
@@ -1553,9 +1608,6 @@ function handleMessage(client, data) {
 
       saveState();
       broadcastStateSync({ includeMessages: false });
-      for (const peer of clients.values()) {
-        if (peer.joined) broadcastPeerLanguageUpdate(peer);
-      }
       sendJson(client.ws, {
         type: 'LANGUAGE_SAVED',
         action: existing ? 'updated' : 'created',
@@ -1582,7 +1634,6 @@ function handleMessage(client, data) {
         if (peer.joined && peer.activeLanguageId === langId) {
           peer.activeLanguageId = 'common';
           sendJson(peer.ws, { type: 'SELF_LANGUAGE_UPDATED', languageId: 'common' });
-          broadcastPeerLanguageUpdate(peer);
         }
       }
       saveState();

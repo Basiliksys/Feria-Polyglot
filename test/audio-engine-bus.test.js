@@ -53,7 +53,12 @@ class FakeAudioWorkletNode extends FakeNode {
         return params.get(key);
       }
     };
-    this.port = { postMessage() {}, onmessage: null };
+    const posted = [];
+    this.port = {
+      posted,
+      postMessage(msg) { posted.push(msg); },
+      onmessage: null
+    };
   }
 }
 
@@ -274,12 +279,20 @@ test('setNoiseGateThreshold updates every live bus and localGateWorklet', async 
   try {
     engine.setNoiseGateThreshold(0.025);
     assert.equal(engine.localGateWorklet.parameters.get('threshold').value, 0.025);
-    let checked = 0;
+    let checkedGibberish = 0;
+    let checkedClean = 0;
     engine.buses.forEach((bus) => {
-      assert.equal(bus.scrambler.parameters.get('noiseGateThreshold').value, 0.025);
-      checked++;
+      if (bus.mode === 'CLEAN') {
+        assert.equal(bus.scrambler, null, 'CLEAN bus skips scrambler worklet');
+        assert.equal(bus.convolver, null, 'CLEAN bus skips reverb convolver');
+        checkedClean++;
+      } else {
+        assert.equal(bus.scrambler.parameters.get('noiseGateThreshold').value, 0.025);
+        checkedGibberish++;
+      }
     });
-    assert.equal(checked, 2);
+    assert.equal(checkedGibberish, 1);
+    assert.equal(checkedClean, 1);
   } finally {
     engine.teardownLocalPipeline();
   }
@@ -339,14 +352,13 @@ test('switching to direct audio cancels queued relay playback', async () => {
   }, peer);
 
   const chain = engine.peerChains.get('p1');
-  const source = engine.ctx.lastSource;
-  assert.equal(chain.relaySources.size, 1);
-  assert.equal(source.stopped, undefined);
+  assert.ok(chain.relayPlayer, 'uses persistent AudioWorklet relay player');
+  assert.equal(chain.relayPlayer.port.posted.length, 1);
+  assert.equal(chain.relayPlayer.port.posted[0].sampleRate, 24000);
 
   engine.stopRelayPlayback('p1');
-  assert.equal(chain.relaySources.size, 0);
   assert.equal(chain.nextRelayTime, 0);
-  assert.equal(source.stopped, 1, 'scheduled relay audio is stopped');
+  assert.equal(chain.relayPlayer.port.posted.at(-1)?.clear, true);
 });
 
 test('relay playback rechecks transport after async chain setup', async () => {

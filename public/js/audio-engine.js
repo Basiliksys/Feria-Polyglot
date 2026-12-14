@@ -7,6 +7,7 @@ class PolyglotAudioEngine {
   constructor() {
     this.ctx = null;
     this.workletLoaded = false;
+    this.rnnoiseLoaded = false;
     this.reverbBuffer = null;
 
     this.peerChains = new Map(); // clientId -> chain object
@@ -78,11 +79,6 @@ class PolyglotAudioEngine {
     }
     if (!this.workletLoaded) {
       await this.ctx.audioWorklet.addModule('/js/audio-protocol.js');
-      try {
-        await this.ctx.audioWorklet.addModule('/vendor/rnnoise-sync.js');
-      } catch (err) {
-        console.warn('[audio] RNNoise WASM unavailable, falling back to DSP gate:', err?.message || err);
-      }
       await this.ctx.audioWorklet.addModule('/js/scrambler-worklet.js');
       this.workletLoaded = true;
     }
@@ -90,6 +86,16 @@ class PolyglotAudioEngine {
       this.reverbBuffer = this.createImpulseResponse(1.5, 3.4);
     }
     this.ensureKeepAliveAudio();
+  }
+
+  async ensureRnnoiseLoaded() {
+    if (this.rnnoiseLoaded || !this.ctx?.audioWorklet) return;
+    this.rnnoiseLoaded = true;
+    try {
+      await this.ctx.audioWorklet.addModule('/vendor/rnnoise-sync.js');
+    } catch (err) {
+      console.warn('[audio] RNNoise WASM unavailable, falling back to DSP gate:', err?.message || err);
+    }
   }
 
   ensureKeepAliveAudio() {
@@ -185,10 +191,34 @@ class PolyglotAudioEngine {
   createDspBus(mode, preset) {
     const ctx = this.ctx;
     const p = preset || this.demoGibberishPreset;
+    const self = this;
 
     const inputNode = ctx.createGain();
     const outputNode = ctx.createGain();
     outputNode.connect(ctx.destination);
+
+    // Fast path for Common/CLEAN speech: skip scrambler worklet, 1.5s stereo
+    // convolver, and chorus LFO/delay completely (~50-70% Web Audio CPU savings).
+    if (mode === 'CLEAN') {
+      inputNode.connect(outputNode);
+      return {
+        inputNode,
+        outputNode,
+        scrambler: null,
+        filter: null,
+        chorusDelay: null,
+        chorusLfo: null,
+        chorusLfoGain: null,
+        chorusWetGain: null,
+        convolver: null,
+        reverbWetGain: null,
+        dryGain: null,
+        processedGain: null,
+        mode,
+        preset: p,
+        destroy() { self.destroyDspBus(this); }
+      };
+    }
 
     const scrambler = new AudioWorkletNode(ctx, 'polyglot-scrambler-processor');
     scrambler.parameters.get('noiseGateThreshold').value = this.noiseGateThreshold;
@@ -235,7 +265,6 @@ class PolyglotAudioEngine {
     convolver.connect(reverbWetGain);
     reverbWetGain.connect(outputNode);
 
-    const self = this;
     const bus = {
       inputNode,
       outputNode,
@@ -258,7 +287,7 @@ class PolyglotAudioEngine {
   }
 
   applyBusState(bus, mode, preset) {
-    if (!bus || !this.ctx) return;
+    if (!bus || !this.ctx || !bus.scrambler) return;
     const now = this.ctx.currentTime;
     const tau = 0.035;
     const p = preset || this.demoGibberishPreset;
@@ -327,13 +356,13 @@ class PolyglotAudioEngine {
   }
 
   destroyDspBus(bus) {
-    try { bus.chorusLfo.stop(); } catch {}
+    try { bus.chorusLfo?.stop(); } catch {}
     for (const node of [
       bus.inputNode, bus.outputNode, bus.scrambler, bus.filter, bus.chorusDelay,
       bus.chorusLfo, bus.chorusLfoGain, bus.chorusWetGain, bus.convolver, bus.reverbWetGain,
       bus.dryGain, bus.processedGain
     ]) {
-      try { node.disconnect(); } catch {}
+      try { node?.disconnect(); } catch {}
     }
   }
 
@@ -604,8 +633,28 @@ class PolyglotAudioEngine {
 
     const int16 = frame.pcm;
     if (!int16 || int16.length === 0) return;
+    const sampleRate = frame.sampleRate || 24000;
 
-    const audioBuf = this.ctx.createBuffer(1, int16.length, frame.sampleRate || 24000);
+    if (!chain.relayPlayer && typeof AudioWorkletNode !== 'undefined') {
+      try {
+        chain.relayPlayer = new AudioWorkletNode(this.ctx, 'polyglot-relay-player-processor', {
+          numberOfInputs: 0,
+          numberOfOutputs: 1,
+          outputChannelCount: [1]
+        });
+        chain.relayPlayer.connect(chain.inputNode);
+      } catch {
+        chain.relayPlayer = null;
+      }
+    }
+
+    if (chain.relayPlayer) {
+      const copy = new Int16Array(int16);
+      chain.relayPlayer.port.postMessage({ pcm: copy.buffer, sampleRate }, [copy.buffer]);
+      return;
+    }
+
+    const audioBuf = this.ctx.createBuffer(1, int16.length, sampleRate);
     const chData = audioBuf.getChannelData(0);
     const toFloat = window.RelayProtocol.int16ToFloat32;
     const floatData = toFloat(int16);
@@ -643,6 +692,9 @@ class PolyglotAudioEngine {
     const chain = this.peerChains.get(clientId);
     if (!chain) return;
     chain.nextRelayTime = 0;
+    if (chain.relayPlayer) {
+      try { chain.relayPlayer.port.postMessage({ clear: true }); } catch {}
+    }
     for (const src of [...chain.relaySources]) {
       src.onended = null;
       try { src.stop(); } catch {}
@@ -695,6 +747,11 @@ class PolyglotAudioEngine {
 
   destroyChain(chain) {
     this.releaseChainBus(chain);
+    if (chain.relayPlayer) {
+      try { chain.relayPlayer.port.postMessage({ clear: true }); } catch {}
+      try { chain.relayPlayer.disconnect(); } catch {}
+      chain.relayPlayer = null;
+    }
     for (const src of [...(chain.relaySources || [])]) {
       src.onended = null;
       try { src.stop(); } catch {}
@@ -755,6 +812,11 @@ class PolyglotAudioEngine {
     const initialTrack = rawStream.getAudioTracks()[0];
     this.localMicActive = !!(initialTrack && initialTrack.enabled);
     this.localGateOpen = false;
+
+    if (this.aiDenoiseEnabled) {
+      await this.ensureRnnoiseLoaded();
+      if (generation !== this.localStreamGeneration) return this.gatedLocalStream;
+    }
 
     // Real-time noise gate + optional RNNoise WASM runs on the audio thread
     // BEFORE compression so peak/crest and spectral click detection are intact
@@ -899,6 +961,7 @@ class PolyglotAudioEngine {
       this.localGateWorklet?.parameters.get('threshold')?.setTargetAtTime(this.noiseGateThreshold, now, 0.02);
     } catch {}
     this.buses.forEach((bus) => {
+      if (!bus.scrambler) return;
       try {
         bus.scrambler.parameters.get('noiseGateThreshold').setTargetAtTime(this.noiseGateThreshold, now, 0.02);
       } catch {}
@@ -908,6 +971,9 @@ class PolyglotAudioEngine {
   setAiDenoiseEnabled(enabled) {
     this.aiDenoiseEnabled = !!enabled;
     if (!this.ctx) return;
+    if (this.aiDenoiseEnabled) {
+      this.ensureRnnoiseLoaded().catch(() => {});
+    }
     try {
       this.localGateWorklet?.parameters.get('aiDenoise')?.setTargetAtTime(
         this.aiDenoiseEnabled ? 1 : 0,

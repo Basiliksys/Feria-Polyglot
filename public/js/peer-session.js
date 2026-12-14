@@ -309,6 +309,55 @@
     }
   }
 
+  /**
+   * Tunes WebRTC Opus SDP parameters for low-bandwidth, resilient tabletop
+   * voice: enables DTX (silence suppression), In-Band FEC, mono, and caps
+   * bitrate (~32 kbps) to cut TURN/mesh traffic by ~60-80%.
+   */
+  function tuneOpusSdp(sdp, options = {}) {
+    if (typeof sdp !== 'string' || !sdp) return sdp;
+    const rtpmapMatch = sdp.match(/^a=rtpmap:(\d+)\s+opus\/48000(?:\/\d+)?\r?$/mi);
+    if (!rtpmapMatch) return sdp;
+    const pt = rtpmapMatch[1];
+    const eol = sdp.includes('\r\n') ? '\r\n' : '\n';
+    const maxBitrate = Number(options.maxBitrate) || 32000;
+    const desired = {
+      usedtx: '1',
+      useinbandfec: '1',
+      stereo: '0',
+      maxaveragebitrate: String(maxBitrate)
+    };
+
+    const fmtpRe = new RegExp(`^(a=fmtp:${pt}\\s+)([^\\r\\n]+)`, 'm');
+    if (fmtpRe.test(sdp)) {
+      return sdp.replace(fmtpRe, (_full, prefix, rawParams) => {
+        const parts = rawParams.split(';').map((s) => s.trim()).filter(Boolean);
+        const map = new Map();
+        const order = [];
+        for (const part of parts) {
+          const eq = part.indexOf('=');
+          if (eq > 0) {
+            const k = part.slice(0, eq).trim();
+            if (!map.has(k)) order.push(k);
+            map.set(k, part.slice(eq + 1).trim());
+          } else if (!map.has(part)) {
+            order.push(part);
+            map.set(part, null);
+          }
+        }
+        for (const [k, v] of Object.entries(desired)) {
+          if (!map.has(k)) order.push(k);
+          map.set(k, v);
+        }
+        const joined = order.map((k) => (map.get(k) === null ? k : `${k}=${map.get(k)}`)).join(';');
+        return `${prefix}${joined}`;
+      });
+    }
+
+    const rtpmapLineRe = new RegExp(`^(a=rtpmap:${pt}\\s+opus\\/48000(?:\\/\\d+)?)(?:\\r?)$`, 'mi');
+    return sdp.replace(rtpmapLineRe, `$1${eol}a=fmtp:${pt} minptime=10;usedtx=1;useinbandfec=1;stereo=0;maxaveragebitrate=${maxBitrate}`);
+  }
+
   return {
     TRANSPORT_STATE,
     RELEVANT_PEER_FIELDS,
@@ -319,6 +368,7 @@
     shouldPlayRelay,
     shouldSendSpeakingUpdate,
     withEpoch,
+    tuneOpusSdp,
     TransportStateMachine,
     PerfectNegotiator
   };

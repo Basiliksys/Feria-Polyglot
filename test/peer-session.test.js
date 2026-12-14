@@ -12,6 +12,7 @@ const {
   shouldSendSpeakingUpdate,
   peerSignature,
   withEpoch,
+  tuneOpusSdp,
   TransportStateMachine,
   PerfectNegotiator
 } = require('../public/js/peer-session');
@@ -347,4 +348,23 @@ test('a fresh negotiation clears a sticky ignoreOffer after a lost glare', async
   assert.equal(impolite.ignoreOffer, false);
   assert.equal(impolite.shouldAcceptCandidate(), true);
   assert.equal(sent.at(-1).type, 'offer');
+});
+
+test('tuneOpusSdp enables DTX, FEC, mono, and bitrate cap without duplicating fmtp params', () => {
+  const sdp = [
+    'v=0',
+    'm=audio 9 UDP/TLS/RTP/SAVPF 111 0',
+    'a=rtpmap:111 opus/48000/2',
+    'a=fmtp:111 minptime=10;useinbandfec=1',
+    'a=rtpmap:0 PCMU/8000'
+  ].join('\r\n');
+
+  const tuned = tuneOpusSdp(sdp, { maxBitrate: 32000 });
+  assert.match(tuned, /a=fmtp:111 minptime=10;useinbandfec=1;usedtx=1;stereo=0;maxaveragebitrate=32000\r\n/);
+  // Re-applying is idempotent
+  assert.equal(tuneOpusSdp(tuned, { maxBitrate: 32000 }), tuned);
+
+  // Inserts fmtp line when absent
+  const noFmtp = 'm=audio 9 UDP/TLS/RTP/SAVPF 111\na=rtpmap:111 opus/48000/2\n';
+  assert.match(tuneOpusSdp(noFmtp), /a=fmtp:111 minptime=10;usedtx=1;useinbandfec=1;stereo=0;maxaveragebitrate=32000/);
 });

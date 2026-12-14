@@ -145,3 +145,31 @@ test('relay tap fails fast when RelayProtocol is missing', () => {
   assert.ok(captured);
   assert.throws(() => new captured(), /RelayProtocol must be loaded/);
 });
+
+test('PolyglotRelayPlayerProcessor prebuffers, upsamples 24kHz to 48kHz, and clears cleanly', () => {
+  const { registered } = loadProcessors();
+  const Player = registered['polyglot-relay-player-processor'];
+  assert.ok(Player, 'polyglot-relay-player-processor is registered');
+
+  const player = new Player();
+  const out = new Float32Array(128);
+
+  // Before prebuffer threshold (90 ms = 4320 @ 48kHz), output stays silent
+  const smallPcm = new Int16Array(480).fill(10000); // 20 ms @ 24kHz -> 40 ms @ 48kHz
+  player.port.send({ pcm: smallPcm.buffer, sampleRate: 24000 });
+  player.process([], [[out]]);
+  assert.equal(out.every((v) => v === 0), true, 'waits for prebuffer before playing');
+
+  // Feed 4 more chunks (total 100 ms @ 48kHz > 90 ms prebuffer)
+  for (let c = 0; c < 4; c++) {
+    const chunk = new Int16Array(480).fill(10000);
+    player.port.send({ pcm: chunk.buffer, sampleRate: 24000 });
+  }
+  player.process([], [[out]]);
+  assert.ok(out[127] > 0.1, `expected upsampled audio after prebuffer, got ${out[127]}`);
+
+  // Clear flushes buffer and re-enters buffering state
+  player.port.send({ clear: true });
+  player.process([], [[out]]);
+  assert.equal(out.every((v) => v === 0), true, 'clear resets ring buffer to silence');
+});

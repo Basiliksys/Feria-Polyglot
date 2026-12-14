@@ -577,3 +577,116 @@ class PolyglotNoiseGateProcessor extends AudioWorkletProcessor {
 }
 
 registerProcessor('polyglot-noise-gate-processor', PolyglotNoiseGateProcessor);
+
+/**
+ * PolyglotRelayPlayerProcessor — zero-allocation ring-buffer player for inbound
+ * WebSocket PCM relay frames. Replaces per-chunk AudioBufferSourceNode creation
+ * (50 nodes/sec per peer) with a persistent jitter-buffered stream.
+ */
+class PolyglotRelayPlayerProcessor extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.capacity = Math.max(16384, Math.round(sampleRate * 1.5));
+    this.ring = new Float32Array(this.capacity);
+    this.readIdx = 0;
+    this.writeIdx = 0;
+    this.buffered = 0;
+    this.prebufferSamples = Math.round(sampleRate * 0.09); // 90 ms jitter buffer
+    this.maxBufferSamples = Math.round(sampleRate * 0.45); // cap latency at 450 ms
+    this.buffering = true;
+    this.fadeSamples = Math.max(16, Math.round(sampleRate * 0.002)); // 2 ms ramp
+    this.fadeInRemaining = 0;
+    this.lastSample = 0;
+
+    this.port.onmessage = (event) => {
+      const data = event.data || {};
+      if (data.clear === true) {
+        this.readIdx = 0;
+        this.writeIdx = 0;
+        this.buffered = 0;
+        this.buffering = true;
+        this.fadeInRemaining = 0;
+        this.lastSample = 0;
+        return;
+      }
+      if (!data.pcm) return;
+      const int16 = data.pcm instanceof Int16Array ? data.pcm : new Int16Array(data.pcm);
+      if (int16.length === 0) return;
+
+      const srcRate = Number(data.sampleRate) || 24000;
+      const ratio = sampleRate / srcRate;
+      const outLen = Math.max(1, Math.round(int16.length * ratio));
+
+      // Drop oldest samples if backlog exceeds maxBufferSamples
+      if (this.buffered + outLen > this.maxBufferSamples) {
+        const drop = Math.min(this.buffered, (this.buffered + outLen) - this.prebufferSamples);
+        this.readIdx = (this.readIdx + drop) % this.capacity;
+        this.buffered -= drop;
+      }
+
+      for (let i = 0; i < outLen; i++) {
+        const srcPos = i / ratio;
+        const idx0 = Math.min(int16.length - 1, Math.floor(srcPos));
+        const idx1 = Math.min(int16.length - 1, idx0 + 1);
+        const frac = srcPos - idx0;
+        const s0 = int16[idx0] / (int16[idx0] < 0 ? 32768 : 32767);
+        const s1 = int16[idx1] / (int16[idx1] < 0 ? 32768 : 32767);
+        this.ring[this.writeIdx] = s0 + (s1 - s0) * frac;
+        this.writeIdx = (this.writeIdx + 1) % this.capacity;
+      }
+      this.buffered = Math.min(this.capacity, this.buffered + outLen);
+    };
+  }
+
+  process(_inputs, outputs) {
+    const output = outputs[0];
+    if (!output || !output[0]) return true;
+    const outCh0 = output[0];
+    const n = outCh0.length;
+
+    if (this.buffering) {
+      if (this.buffered >= this.prebufferSamples) {
+        this.buffering = false;
+        this.fadeInRemaining = this.fadeSamples;
+      } else {
+        for (let ch = 0; ch < output.length; ch++) output[ch].fill(0);
+        return true;
+      }
+    }
+
+    if (this.buffered < n) {
+      // Underrun: play remaining samples with short fade-out to avoid click, then re-buffer
+      const avail = this.buffered;
+      for (let i = 0; i < avail; i++) {
+        let s = this.ring[this.readIdx];
+        this.readIdx = (this.readIdx + 1) % this.capacity;
+        s *= 1 - (i / Math.max(1, avail));
+        outCh0[i] = s;
+      }
+      for (let i = avail; i < n; i++) outCh0[i] = 0;
+      this.buffered = 0;
+      this.buffering = true;
+      this.lastSample = 0;
+    } else {
+      for (let i = 0; i < n; i++) {
+        let s = this.ring[this.readIdx];
+        this.readIdx = (this.readIdx + 1) % this.capacity;
+        if (this.fadeInRemaining > 0) {
+          const factor = 1 - (this.fadeInRemaining / this.fadeSamples);
+          s *= factor;
+          this.fadeInRemaining--;
+        }
+        outCh0[i] = s;
+        this.lastSample = s;
+      }
+      this.buffered -= n;
+    }
+
+    for (let ch = 1; ch < output.length; ch++) {
+      output[ch].set(outCh0);
+    }
+    return true;
+  }
+}
+
+registerProcessor('polyglot-relay-player-processor', PolyglotRelayPlayerProcessor);

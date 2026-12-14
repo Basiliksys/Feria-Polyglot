@@ -508,9 +508,12 @@ input:focus, select:focus, textarea:focus {
 
 .mic-level-fill {
   height: 100%;
-  width: 0%;
+  width: 100%;
+  transform-origin: left center;
+  transform: scaleX(0);
+  will-change: transform;
   background: linear-gradient(90deg, var(--emerald-sage), var(--bright-brass));
-  transition: width 0.06s linear;
+  transition: transform 0.06s linear;
 }
 
 .mic-gate-marker {

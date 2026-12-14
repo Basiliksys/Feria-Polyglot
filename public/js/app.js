@@ -635,7 +635,7 @@
 
       case 'CHAT_MESSAGE_NEW':
         state.messages.push(msg.message);
-        renderChatMessages();
+        appendChatMessage(msg.message);
         if (sessionRecorder && sessionRecorder.isRecording() && msg.message) {
           sessionRecorder.logChronicleEvent({
             speaker: msg.message.senderName || 'Unknown',
@@ -738,7 +738,7 @@
 
       let lastSpeakingSent = null;
       audioEngine.onLocalSpeakingChange = (isSpeaking, level) => {
-        $('micLevelBar').style.width = `${Math.round(level * 100)}%`;
+        $('micLevelBar').style.transform = `scaleX(${Math.max(0, Math.min(1, Number(level) || 0))})`;
         const now = Date.now();
         if (window.PeerSession.shouldSendSpeakingUpdate(lastSpeakingSent, isSpeaking, level, now)) {
           lastSpeakingSent = { at: now, isSpeaking, level };
@@ -1167,6 +1167,9 @@
     const plain = typeof value.toJSON === 'function' ? value.toJSON() : { ...value };
     if (plain.type === undefined && value.type !== undefined) plain.type = value.type;
     if (plain.sdp === undefined && value.sdp !== undefined) plain.sdp = value.sdp;
+    if (plain.sdp && window.PeerSession?.tuneOpusSdp) {
+      plain.sdp = window.PeerSession.tuneOpusSdp(plain.sdp, { maxBitrate: 32000 });
+    }
     return plain;
   }
 
@@ -1274,6 +1277,15 @@
       sender = pc.addTransceiver('audio', { direction: 'sendrecv' }).sender;
     }
     state.peerSenders.set(peerId, sender);
+    if (sender && typeof sender.getParameters === 'function' && typeof sender.setParameters === 'function') {
+      try {
+        const params = sender.getParameters();
+        if (params && Array.isArray(params.encodings) && params.encodings.length > 0) {
+          params.encodings[0].maxBitrate = 32000;
+          sender.setParameters(params).catch(() => {});
+        }
+      } catch {}
+    }
 
     const clearDisconnectTimer = () => {
       const timer = state.peerConnTimers.get(peerId);
@@ -1737,42 +1749,48 @@
 
   function renderPeersGrid() {
     const grid = $('peersGrid');
-    grid.innerHTML = '';
-
     const selfLang = getLanguage(state.activeLanguageId) || { id: 'common', name: 'Common', icon: '◈', color: '#e2e8f0' };
-    const selfCard = document.createElement('div');
-    selfCard.className = 'peer-card self-card';
+
+    let selfCard = grid.querySelector('.peer-card.self-card');
+    if (!selfCard) {
+      selfCard = document.createElement('div');
+      selfCard.className = 'peer-card self-card';
+      selfCard.innerHTML = `
+        <div class="peer-top">
+          <div class="peer-avatar"></div>
+          <div>
+            <div class="peer-name"></div>
+            <div class="peer-title"></div>
+          </div>
+        </div>
+        <div class="peer-lang-status"><span></span></div>
+      `;
+      grid.prepend(selfCard);
+    }
     selfCard.dataset.characterId = state.character?.id || '';
-    selfCard.innerHTML = `
-      <div class="peer-top">
-        <div class="peer-avatar" style="background:${state.role === 'dm' ? '#c89d5422' : (state.character?.avatarColor + '22')};border:1px solid ${state.role === 'dm' ? '#c89d54' : state.character?.avatarColor}">
-          ${state.role === 'dm' ? '♔' : (state.character?.icon || '❖')}
-        </div>
-        <div>
-          <div class="peer-name">${escapeHtml(state.role === 'dm' ? t('dm_name') : state.character?.name)} ${escapeHtml(t('you_suffix'))}</div>
-          <div class="peer-title">${escapeHtml(state.role === 'dm' ? t('dm_short_title') : state.character?.title || '')}</div>
-        </div>
-      </div>
-      <div class="peer-lang-status" style="border-left: 3px solid ${selfLang.color}">
-        <span>${escapeHtml(selfLang.icon)} ${escapeHtml(langName(selfLang))}</span>
-      </div>
-    `;
-    grid.appendChild(selfCard);
+    const selfAvatar = selfCard.querySelector('.peer-avatar');
+    const selfColor = state.role === 'dm' ? '#c89d54' : (state.character?.avatarColor || '#6366f1');
+    selfAvatar.style.background = `${selfColor}22`;
+    selfAvatar.style.border = `1px solid ${selfColor}`;
+    selfAvatar.textContent = state.role === 'dm' ? '♔' : (state.character?.icon || '❖');
+    selfCard.querySelector('.peer-name').textContent = `${state.role === 'dm' ? t('dm_name') : (state.character?.name || '')} ${t('you_suffix')}`;
+    selfCard.querySelector('.peer-title').textContent = state.role === 'dm' ? t('dm_short_title') : (state.character?.title || '');
+    const selfStatus = selfCard.querySelector('.peer-lang-status');
+    selfStatus.style.borderLeft = `3px solid ${selfLang.color}`;
+    selfStatus.querySelector('span').textContent = `${selfLang.icon} ${langName(selfLang)}`;
+
+    const existingCards = new Map();
+    grid.querySelectorAll('.peer-card[data-client-id]').forEach((el) => {
+      existingCards.set(el.dataset.clientId, el);
+    });
 
     for (const peer of state.peers.values()) {
-      const card = document.createElement('div');
-      card.className = `peer-card ${peer.isSpeaking ? 'speaking' : ''}`;
-      card.dataset.clientId = peer.clientId;
-      card.dataset.characterId = peer.characterId || '';
-
       const pref = getPeerAudioPref(peer);
       const volPct = Math.round(pref.volume * 100);
       const connState = state.peerConnStates.get(peer.clientId) || 'connecting';
-      card.dataset.connState = connState;
       const isWhisperingToThis = state.whisperTargets.some((w) =>
         w.clientId === peer.clientId ||
           (peer.characterId && w.characterId === peer.characterId));
-
       const peerDisplayName = peer.role === 'dm' ? t('dm_name') : peer.displayName;
       const whisperToMeSuffix = peer.isWhisperToMe ? ` ${t('whisper_to_me_suffix')}` : '';
 
@@ -1791,6 +1809,48 @@
              <span class="mystic-runes-anim">ᚠᚦᚱ</span>
            </div>`;
       }
+
+      let card = existingCards.get(peer.clientId);
+      if (card) {
+        existingCards.delete(peer.clientId);
+        card._peer = peer;
+        card.classList.toggle('speaking', !!peer.isSpeaking);
+        card.dataset.characterId = peer.characterId || '';
+        card.dataset.connState = connState;
+
+        card.querySelector('.peer-name').textContent = peerDisplayName;
+        card.querySelector('.peer-title').textContent = peer.title || '';
+        const oldStatus = card.querySelector('.peer-lang-status');
+        if (oldStatus) oldStatus.outerHTML = statusHtml;
+
+        const connLabel = card.querySelector('.peer-conn-label');
+        if (connLabel) connLabel.innerHTML = formatConnStateLabel(connState);
+
+        const whisperBtn = card.querySelector('.peer-whisper-btn');
+        if (whisperBtn) {
+          whisperBtn.classList.toggle('btn-active', isWhisperingToThis);
+          whisperBtn.setAttribute('aria-pressed', isWhisperingToThis ? 'true' : 'false');
+          whisperBtn.title = t('peer_whisper_title');
+          whisperBtn.setAttribute('aria-label', `${t('peer_whisper_btn')}: ${peerDisplayName}`);
+          whisperBtn.textContent = t('peer_whisper_btn');
+        }
+
+        const muteBtn = card.querySelector('.peer-mute-btn');
+        if (muteBtn) {
+          muteBtn.setAttribute('aria-pressed', pref.muted ? 'true' : 'false');
+          muteBtn.title = t('peer_sound_title');
+          muteBtn.setAttribute('aria-label', `${t('peer_sound_btn')}: ${peerDisplayName}`);
+          muteBtn.textContent = pref.muted ? t('peer_mute_btn') : t('peer_sound_btn');
+        }
+        continue;
+      }
+
+      card = document.createElement('div');
+      card.className = `peer-card ${peer.isSpeaking ? 'speaking' : ''}`;
+      card.dataset.clientId = peer.clientId;
+      card.dataset.characterId = peer.characterId || '';
+      card.dataset.connState = connState;
+      card._peer = peer;
 
       card.innerHTML = `
         <div class="peer-top">
@@ -1823,35 +1883,43 @@
 
       const muteBtn = card.querySelector('.peer-mute-btn');
       muteBtn.addEventListener('click', () => {
-        const cur = getPeerAudioPref(peer);
+        const p = card._peer;
+        const cur = getPeerAudioPref(p);
         const nextMuted = !cur.muted;
-        setPeerAudioPref(peer, { muted: nextMuted });
-        audioEngine.setPeerMuted(peer.clientId, nextMuted);
+        setPeerAudioPref(p, { muted: nextMuted });
+        audioEngine.setPeerMuted(p.clientId, nextMuted);
         muteBtn.textContent = nextMuted ? t('peer_mute_btn') : t('peer_sound_btn');
+        muteBtn.setAttribute('aria-pressed', nextMuted ? 'true' : 'false');
       });
 
       const slider = card.querySelector('input[type="range"]');
       const pctLabel = card.querySelector('.peer-vol-pct');
       slider.addEventListener('input', (e) => {
+        const p = card._peer;
         const v = Number(e.target.value);
-        setPeerAudioPref(peer, { volume: v });
-        audioEngine.setPeerVolume(peer.clientId, v);
+        setPeerAudioPref(p, { volume: v });
+        audioEngine.setPeerVolume(p.clientId, v);
         pctLabel.textContent = `${Math.round(v * 100)}%`;
       });
 
       card.querySelector('.peer-reconnect-btn').addEventListener('click', () => {
-        reconnectPeer(peer.clientId);
+        reconnectPeer(card._peer.clientId);
       });
 
       card.querySelector('.peer-whisper-btn').addEventListener('click', () => {
-        const next = isWhisperingToThis
+        const p = card._peer;
+        const currentlyWhispering = state.whisperTargets.some((w) =>
+          w.clientId === p.clientId ||
+          (p.characterId && w.characterId === p.characterId)
+        );
+        const next = currentlyWhispering
           ? state.whisperTargets.filter((w) =>
-            w.clientId !== peer.clientId &&
-            (!peer.characterId || w.characterId !== peer.characterId)
+            w.clientId !== p.clientId &&
+            (!p.characterId || w.characterId !== p.characterId)
           )
           : [
             ...state.whisperTargets,
-            { clientId: peer.clientId, characterId: peer.characterId || null }
+            { clientId: p.clientId, characterId: p.characterId || null }
           ];
         wsSend({
           type: 'SET_WHISPER_TARGET',
@@ -1860,10 +1928,11 @@
         });
       });
 
-      // Audio prefs are seeded when the peer chain is created (see
-      // setupPeerConnection) and applied by the mute/volume handlers — never
-      // as a side effect of re-rendering the grid.
       grid.appendChild(card);
+    }
+
+    for (const staleCard of existingCards.values()) {
+      staleCard.remove();
     }
 
     $('onlineCount').textContent = String(1 + state.peers.size);
@@ -2367,6 +2436,149 @@
     }
   });
 
+  function buildChatMessageCard(msg) {
+    const card = document.createElement('div');
+    card.className = `chat-msg ${msg.isHandout ? 'handout' : ''}`;
+
+    const timeStr = new Date(msg.timestamp).toLocaleTimeString(getLang() === 'en' ? 'en-US' : 'uk-UA', { hour: '2-digit', minute: '2-digit' });
+    const langDisplay = state.role === 'dm' && msg.originalLanguageName && msg.languageId !== msg.originalLanguageId
+      ? `${msg.languageIcon} ${langName(msg.originalLanguageId, msg.originalLanguageName)}`
+      : `${msg.languageIcon} ${langName(msg.languageId, msg.languageName)}`;
+
+    const badges = [];
+    if (msg.isWhisper) {
+      badges.push(`<span class="whisper-badge">${escapeHtml(t('chat_badge_telepathy'))}${msg.whisperTargetName ? ` → ${escapeHtml(msg.whisperTargetName)}` : ''}</span>`);
+    }
+    if (msg.partiallyDeciphered) {
+      badges.push(`<span class="decipher-badge">${escapeHtml(t('chat_badge_deciphered', { pct: msg.revealPercent }))}</span>`);
+    }
+    if (msg.translatedForParty) {
+      badges.push(`<span class="translated-badge">${escapeHtml(t('chat_badge_translated', { name: msg.translatedBy || t('player_fallback') }))}</span>`);
+    }
+    if (state.role === 'dm' && msg.revealMap) {
+      Object.entries(msg.revealMap).forEach(([charId, pct]) => {
+        if (pct > 0) {
+          const label = charId === 'ALL'
+            ? t('chat_all_short')
+            : (state.characters.find((c) => c.id === charId)?.name || charId);
+          badges.push(`<span class="decipher-badge">${escapeHtml(label)}: ${pct}%</span>`);
+        }
+      });
+    }
+
+    card.innerHTML = `
+      <div class="chat-msg-head">
+        <div class="chat-msg-sender">
+          <span>${escapeHtml(msg.senderIcon)}</span>
+          <span style="color:${msg.senderColor}">${escapeHtml(msg.senderName)}</span>
+          <span class="sub-hint">${timeStr}</span>
+        </div>
+        <span class="lang-badge" style="border-color:${msg.languageColor}">
+          ${escapeHtml(langDisplay)}
+        </span>
+      </div>
+      ${msg.isHandout ? `<strong>${escapeHtml(msg.title || t('handout_scroll_default'))}</strong>` : ''}
+      <div class="chat-msg-body ${msg.understood ? '' : 'runic-text'}">${escapeHtml(msg.text)}</div>
+      ${badges.length ? `<div class="chat-msg-badges">${badges.join('')}</div>` : ''}
+      <div class="chat-msg-controls"></div>
+    `;
+
+    const controls = card.querySelector('.chat-msg-controls');
+    let hasControls = false;
+
+    if (msg.isHandout) {
+      hasControls = true;
+      const openBtn = document.createElement('button');
+      openBtn.type = 'button';
+      openBtn.className = 'btn btn-sm btn-brass';
+      openBtn.textContent = t('chat_open_scroll');
+      openBtn.addEventListener('click', () => openHandoutModal(msg));
+      controls.appendChild(openBtn);
+    }
+
+    // Player "Translate for party" button if they understand a foreign message
+    const canTranslate = msg.understood && !msg.translatedForParty && msg.languageId !== 'common';
+    if (canTranslate) {
+      hasControls = true;
+      const transBtn = document.createElement('button');
+      transBtn.type = 'button';
+      transBtn.className = 'btn btn-sm btn-arcane';
+      transBtn.textContent = t('chat_translate_party');
+      transBtn.addEventListener('click', () => {
+        wsSend({ type: 'TRANSLATE_FOR_PARTY', messageId: msg.id });
+      });
+      controls.appendChild(transBtn);
+    }
+
+    // DM partial/full decipher controls
+    if (state.role === 'dm' && msg.originalLanguageId !== 'common') {
+      hasControls = true;
+      const targetSel = document.createElement('select');
+      targetSel.className = 'select-compact';
+      const optAll = document.createElement('option');
+      optAll.value = 'ALL';
+      optAll.textContent = t('chat_all_players');
+      targetSel.appendChild(optAll);
+      state.characters.forEach((c) => {
+        const opt = document.createElement('option');
+        opt.value = c.id;
+        opt.textContent = c.name;
+        targetSel.appendChild(opt);
+      });
+      targetSel.value = state.dmLastRevealedTarget;
+      targetSel.addEventListener('change', (e) => {
+        state.dmLastRevealedTarget = e.target.value;
+      });
+      controls.appendChild(targetSel);
+
+      [0, 25, 50, 100].forEach((pct) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'btn btn-sm btn-ghost';
+        b.textContent = `${pct}%`;
+        b.title = t('chat_reveal_title', { pct });
+        b.addEventListener('click', () => {
+          wsSend({
+            type: 'REVEAL_MESSAGE',
+            messageId: msg.id,
+            characterId: targetSel.value,
+            percent: pct
+          });
+        });
+        controls.appendChild(b);
+      });
+    }
+
+    if (state.role === 'dm') {
+      hasControls = true;
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'btn btn-sm btn-danger chat-msg-delete-btn';
+      delBtn.textContent = t('chat_delete_btn');
+      delBtn.title = t('chat_delete_title');
+      delBtn.addEventListener('click', () => {
+        wsSend({ type: 'DELETE_MESSAGE', messageId: msg.id });
+      });
+      controls.appendChild(delBtn);
+    }
+
+    if (!hasControls) {
+      controls.remove();
+    }
+    return card;
+  }
+
+  function appendChatMessage(msg) {
+    const box = $('chatMessages');
+    const empty = box.querySelector('.chat-empty-state');
+    if (empty) empty.remove();
+    const wasAtBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
+    box.appendChild(buildChatMessageCard(msg));
+    if (wasAtBottom) {
+      box.scrollTop = box.scrollHeight;
+    }
+  }
+
   function renderChatMessages() {
     const box = $('chatMessages');
     if (!state.messages.length) {
@@ -2376,139 +2588,11 @@
 
     const wasAtBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
     box.innerHTML = '';
-
+    const frag = document.createDocumentFragment();
     state.messages.forEach((msg) => {
-      const card = document.createElement('div');
-      card.className = `chat-msg ${msg.isHandout ? 'handout' : ''}`;
-
-      const timeStr = new Date(msg.timestamp).toLocaleTimeString(getLang() === 'en' ? 'en-US' : 'uk-UA', { hour: '2-digit', minute: '2-digit' });
-      const langDisplay = state.role === 'dm' && msg.originalLanguageName && msg.languageId !== msg.originalLanguageId
-        ? `${msg.languageIcon} ${langName(msg.originalLanguageId, msg.originalLanguageName)}`
-        : `${msg.languageIcon} ${langName(msg.languageId, msg.languageName)}`;
-
-      const badges = [];
-      if (msg.isWhisper) {
-        badges.push(`<span class="whisper-badge">${escapeHtml(t('chat_badge_telepathy'))}${msg.whisperTargetName ? ` → ${escapeHtml(msg.whisperTargetName)}` : ''}</span>`);
-      }
-      if (msg.partiallyDeciphered) {
-        badges.push(`<span class="decipher-badge">${escapeHtml(t('chat_badge_deciphered', { pct: msg.revealPercent }))}</span>`);
-      }
-      if (msg.translatedForParty) {
-        badges.push(`<span class="translated-badge">${escapeHtml(t('chat_badge_translated', { name: msg.translatedBy || t('player_fallback') }))}</span>`);
-      }
-      if (state.role === 'dm' && msg.revealMap) {
-        Object.entries(msg.revealMap).forEach(([charId, pct]) => {
-          if (pct > 0) {
-            const label = charId === 'ALL'
-              ? t('chat_all_short')
-              : (state.characters.find((c) => c.id === charId)?.name || charId);
-            badges.push(`<span class="decipher-badge">${escapeHtml(label)}: ${pct}%</span>`);
-          }
-        });
-      }
-
-      card.innerHTML = `
-        <div class="chat-msg-head">
-          <div class="chat-msg-sender">
-            <span>${escapeHtml(msg.senderIcon)}</span>
-            <span style="color:${msg.senderColor}">${escapeHtml(msg.senderName)}</span>
-            <span class="sub-hint">${timeStr}</span>
-          </div>
-          <span class="lang-badge" style="border-color:${msg.languageColor}">
-            ${escapeHtml(langDisplay)}
-          </span>
-        </div>
-        ${msg.isHandout ? `<strong>${escapeHtml(msg.title || t('handout_scroll_default'))}</strong>` : ''}
-        <div class="chat-msg-body ${msg.understood ? '' : 'runic-text'}">${escapeHtml(msg.text)}</div>
-        ${badges.length ? `<div class="chat-msg-badges">${badges.join('')}</div>` : ''}
-        <div class="chat-msg-controls"></div>
-      `;
-
-      const controls = card.querySelector('.chat-msg-controls');
-      let hasControls = false;
-
-      if (msg.isHandout) {
-        hasControls = true;
-        const openBtn = document.createElement('button');
-        openBtn.type = 'button';
-        openBtn.className = 'btn btn-sm btn-brass';
-        openBtn.textContent = t('chat_open_scroll');
-        openBtn.addEventListener('click', () => openHandoutModal(msg));
-        controls.appendChild(openBtn);
-      }
-
-      // Player "Translate for party" button if they understand a foreign message
-      const canTranslate = msg.understood && !msg.translatedForParty && msg.languageId !== 'common';
-      if (canTranslate) {
-        hasControls = true;
-        const transBtn = document.createElement('button');
-        transBtn.type = 'button';
-        transBtn.className = 'btn btn-sm btn-arcane';
-        transBtn.textContent = t('chat_translate_party');
-        transBtn.addEventListener('click', () => {
-          wsSend({ type: 'TRANSLATE_FOR_PARTY', messageId: msg.id });
-        });
-        controls.appendChild(transBtn);
-      }
-
-      // DM partial/full decipher controls
-      if (state.role === 'dm' && msg.originalLanguageId !== 'common') {
-        hasControls = true;
-        const targetSel = document.createElement('select');
-        targetSel.className = 'select-compact';
-        const optAll = document.createElement('option');
-        optAll.value = 'ALL';
-        optAll.textContent = t('chat_all_players');
-        targetSel.appendChild(optAll);
-        state.characters.forEach((c) => {
-          const opt = document.createElement('option');
-          opt.value = c.id;
-          opt.textContent = c.name;
-          targetSel.appendChild(opt);
-        });
-        targetSel.value = state.dmLastRevealedTarget;
-        targetSel.addEventListener('change', (e) => {
-          state.dmLastRevealedTarget = e.target.value;
-        });
-        controls.appendChild(targetSel);
-
-        [0, 25, 50, 100].forEach((pct) => {
-          const b = document.createElement('button');
-          b.type = 'button';
-          b.className = 'btn btn-sm btn-ghost';
-          b.textContent = `${pct}%`;
-          b.title = t('chat_reveal_title', { pct });
-          b.addEventListener('click', () => {
-            wsSend({
-              type: 'REVEAL_MESSAGE',
-              messageId: msg.id,
-              characterId: targetSel.value,
-              percent: pct
-            });
-          });
-          controls.appendChild(b);
-        });
-      }
-
-      if (state.role === 'dm') {
-        hasControls = true;
-        const delBtn = document.createElement('button');
-        delBtn.type = 'button';
-        delBtn.className = 'btn btn-sm btn-danger chat-msg-delete-btn';
-        delBtn.textContent = t('chat_delete_btn');
-        delBtn.title = t('chat_delete_title');
-        delBtn.addEventListener('click', () => {
-          wsSend({ type: 'DELETE_MESSAGE', messageId: msg.id });
-        });
-        controls.appendChild(delBtn);
-      }
-
-      if (!hasControls) {
-        controls.remove();
-      }
-
-      box.appendChild(card);
+      frag.appendChild(buildChatMessageCard(msg));
     });
+    box.appendChild(frag);
 
     if (wasAtBottom) {
       box.scrollTop = box.scrollHeight;

@@ -11,7 +11,7 @@ This file is the single quick-entry reference for the **Feria Polyglot** (`Feria
   - **Backend:** Node.js (`>=18`, pinned to Node `22` on Render), CommonJS (`server.js`), Express `^4.21.2`, `ws` `^8.18.0`. No other npm dependencies exist and none should be added unnecessarily.
   - **Frontend:** Vanilla JS without a bundler — classic IIFE modules (`public/js/*.js`), `AudioWorklet` (`scrambler-worklet.js`), WebRTC P2P + binary WebSocket PCM relay.
   - **Persistence:** Upstash Redis REST API (in production/Render with no persistent disk) with a local fallback/cache (`data/runtime-state.json` in KV mode, `data/campaign-state.json` as seed).
-  - **Tests:** Built-in `node --test` (`npm test` — 94 tests in `test/*.test.js`).
+  - **Tests:** Built-in `node --test` (`npm test` — 105 tests in `test/*.test.js`).
 
 ---
 
@@ -138,7 +138,7 @@ $env:NODE_ENV='production'; $env:FERIA_DM_PIN='9999'; $env:UPSTASH_REDIS_REST_UR
 npm start
 ```
 
-Expected result after changes: **all 94/94 tests** in `npm test` must pass (`fail 0`).
+Expected result after changes: **all 105/105 tests** in `npm test` must pass (`fail 0`).
 
 ---
 
