@@ -32,6 +32,7 @@ class PolyglotAudioEngine {
     this.localVadTimer = null;
     this.localGateOpen = false;
     this.localMicActive = false;
+    this.pageHidden = false;
 
     // Relay capture node (AudioWorklet tap, replaces ScriptProcessorNode)
     this.relayTap = null;
@@ -72,7 +73,11 @@ class PolyglotAudioEngine {
   async ensureInitialized() {
     if (!this.ctx) {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
-      this.ctx = new AudioCtx({ latencyHint: 'interactive' });
+      try {
+        this.ctx = new AudioCtx({ latencyHint: 'balanced', sampleRate: 48000 });
+      } catch {
+        this.ctx = new AudioCtx({ latencyHint: 'balanced' });
+      }
     }
     if (this.ctx.state === 'suspended') {
       await this.ctx.resume();
@@ -93,6 +98,9 @@ class PolyglotAudioEngine {
     this.rnnoiseLoaded = true;
     try {
       await this.ctx.audioWorklet.addModule('/vendor/rnnoise-sync.js');
+      if (this.localGateWorklet) {
+        try { this.localGateWorklet.port.postMessage({ initRnnoise: true }); } catch {}
+      }
     } catch (err) {
       console.warn('[audio] RNNoise WASM unavailable, falling back to DSP gate:', err?.message || err);
     }
@@ -103,8 +111,13 @@ class PolyglotAudioEngine {
     if (!this.ctx._polyglotStateHooked) {
       this.ctx._polyglotStateHooked = true;
       this.ctx.onstatechange = () => {
-        if (this.ctx && this.ctx.state !== 'running') {
+        if (!this.ctx) return;
+        if (this.ctx.state !== 'running') {
           this.ctx.resume().catch(() => {});
+        } else {
+          for (const chain of this.peerChains.values()) {
+            this.syncChainOutputGain(chain, { immediate: true });
+          }
         }
       };
     }
@@ -393,8 +406,13 @@ class PolyglotAudioEngine {
     lpFilter.frequency.value = 12000;
 
     // Per-peer send gain carries user volume / mute into the shared DSP bus.
+    const initialUserVolume = typeof options.userVolume === 'number' ? options.userVolume : 1.0;
+    const initialUserMuted = !!options.userMuted;
+    const initialWhisperMuted = !!options.whisperMuted;
+    const initialEffective = (initialUserMuted || initialWhisperMuted) ? 0 : initialUserVolume;
+
     const sendGain = ctx.createGain();
-    sendGain.gain.value = 1.0;
+    sendGain.gain.value = initialEffective;
 
     inputNode.connect(hpFilter);
     hpFilter.connect(lpFilter);
@@ -412,9 +430,9 @@ class PolyglotAudioEngine {
       dedicatedBus: !!options.dedicatedBus,
       busKey: null,
       bus: null,
-      userVolume: 1.0,
-      userMuted: false,
-      whisperMuted: false,
+      userVolume: initialUserVolume,
+      userMuted: initialUserMuted,
+      whisperMuted: initialWhisperMuted,
       recordTapConnected: false,
       nextRelayTime: 0,
       // Scheduled relay buffers must be cancellable when direct audio takes
@@ -429,7 +447,7 @@ class PolyglotAudioEngine {
       } catch {}
     }
 
-    this.applyChainState(chain, initialMode, initialPreset);
+    this.applyChainState(chain, initialMode, initialPreset, { immediate: true });
     return chain;
   }
 
@@ -482,10 +500,22 @@ class PolyglotAudioEngine {
     this.recordDest = null;
   }
 
-  syncChainOutputGain(chain) {
+  syncChainOutputGain(chain, { immediate = false } = {}) {
     if (!chain || !this.ctx) return;
     const effective = (chain.userMuted || chain.whisperMuted) ? 0 : chain.userVolume;
-    chain.sendGain.gain.setTargetAtTime(effective, this.ctx.currentTime, 0.02);
+    const param = chain.sendGain.gain;
+    const now = this.ctx.currentTime || 0;
+    if (typeof param.cancelScheduledValues === 'function') {
+      try { param.cancelScheduledValues(now); } catch {}
+    }
+    if (immediate || this.ctx.state !== 'running') {
+      if (typeof param.setValueAtTime === 'function') {
+        try { param.setValueAtTime(effective, now); } catch {}
+      }
+      param.value = effective;
+    } else {
+      param.setTargetAtTime(effective, now, 0.02);
+    }
   }
 
   /**
@@ -495,7 +525,7 @@ class PolyglotAudioEngine {
    * Dedicated self-monitor chains update their bus parameters in place so
    * dragging builder sliders never leaks AudioWorklet/Convolver nodes.
    */
-  applyChainState(chain, mode, preset) {
+  applyChainState(chain, mode, preset, options = {}) {
     if (!chain || !this.ctx) return;
     const effectivePreset = preset || this.demoGibberishPreset;
     chain.mode = mode;
@@ -508,7 +538,7 @@ class PolyglotAudioEngine {
       } else {
         this.applyBusState(chain.bus, mode, effectivePreset);
       }
-      this.syncChainOutputGain(chain);
+      this.syncChainOutputGain(chain, options);
       return;
     }
 
@@ -520,7 +550,7 @@ class PolyglotAudioEngine {
       chain.busKey = key;
       try { chain.sendGain.connect(chain.bus.inputNode); } catch {}
     }
-    this.syncChainOutputGain(chain);
+    this.syncChainOutputGain(chain, options);
   }
 
   releaseChainBus(chain) {
@@ -579,12 +609,13 @@ class PolyglotAudioEngine {
     audioEl.play().catch(() => {});
 
     const mode = this.resolveModeForPeer(peerState);
-    const chain = this.createProcessingChain(stream, mode, peerState?.dspPreset || null);
+    const chain = this.createProcessingChain(stream, mode, peerState?.dspPreset || null, {
+      userVolume: prevVol,
+      userMuted: prevMuted,
+      whisperMuted: !!peerState?.mutedByWhisper
+    });
     chain.audioEl = audioEl;
     chain.peerState = peerState;
-    chain.userVolume = prevVol;
-    chain.userMuted = prevMuted;
-    chain.whisperMuted = !!peerState?.mutedByWhisper;
     chain.nextRelayTime = preservedNextRelayTime;
     for (const src of preservedRelaySources) {
       try {
@@ -597,7 +628,7 @@ class PolyglotAudioEngine {
         chain.relaySources.add(src);
       } catch {}
     }
-    this.syncChainOutputGain(chain);
+    this.syncChainOutputGain(chain, { immediate: true });
     this.peerChains.set(clientId, chain);
     return true;
   }
@@ -607,13 +638,14 @@ class PolyglotAudioEngine {
     let chain = this.peerChains.get(clientId);
     if (!chain) {
       const mode = this.resolveModeForPeer(peerState);
-      chain = this.createProcessingChain(null, mode, peerState?.dspPreset || null);
-      chain.peerState = peerState;
-      chain.whisperMuted = !!peerState?.mutedByWhisper;
       const storedPref = this.peerAudioPrefs.get(clientId);
-      chain.userVolume = storedPref?.volume ?? 1.0;
-      chain.userMuted = storedPref?.muted ?? false;
-      this.syncChainOutputGain(chain);
+      chain = this.createProcessingChain(null, mode, peerState?.dspPreset || null, {
+        userVolume: storedPref?.volume ?? 1.0,
+        userMuted: storedPref?.muted ?? false,
+        whisperMuted: !!peerState?.mutedByWhisper
+      });
+      chain.peerState = peerState;
+      this.syncChainOutputGain(chain, { immediate: true });
       this.peerChains.set(clientId, chain);
     }
     return chain;
@@ -829,6 +861,7 @@ class PolyglotAudioEngine {
     this.localGateWorklet.parameters.get('threshold').value = this.noiseGateThreshold;
     this.localGateWorklet.parameters.get('aiDenoise').value = this.aiDenoiseEnabled ? 1 : 0;
     this.localGateWorklet.parameters.get('muted').value = this.localMicActive ? 0 : 1;
+    try { this.localGateWorklet.port.postMessage({ hidden: this.pageHidden }); } catch {}
     this.localGateWorklet.port.onmessage = (event) => {
       const msg = event.data || {};
       const gateOpen = !!msg.gateOpen;
@@ -888,24 +921,15 @@ class PolyglotAudioEngine {
 
     this.gatedLocalStream = this.localDest.stream;
 
-    // Lightweight mute-sync timer (actual gating & VAD happen in localGateWorklet).
+    // Safety-net mute-sync poll (immediate mute changes call setLocalMicMuted).
     this.localVadTimer = setInterval(() => {
       if (!this.localGateWorklet) return;
       const track = this.rawLocalStream?.getAudioTracks()[0];
       const muted = !track || !track.enabled;
-      if (muted && this.localMicActive) {
-        this.localMicActive = false;
-        this.localGateOpen = false;
-        this.localGateWorklet.parameters.get('muted')?.setTargetAtTime(1, ctx.currentTime, 0.005);
-        if (this.lastSpeakingState) {
-          this.lastSpeakingState = false;
-          this.onLocalSpeakingChange?.(false, 0);
-        }
-      } else if (!muted && !this.localMicActive) {
-        this.localMicActive = true;
-        this.localGateWorklet.parameters.get('muted')?.setTargetAtTime(0, ctx.currentTime, 0.005);
+      if (muted !== !this.localMicActive) {
+        this.setLocalMicMuted(muted);
       }
-    }, 100);
+    }, 1000);
 
     if (this.selfMonitorEnabled) {
       await this.enableSelfMonitor(true);
@@ -942,6 +966,34 @@ class PolyglotAudioEngine {
     this.recordLocalConnected = false;
     this.gatedLocalStream = null;
     this.localGateOpen = false;
+  }
+
+  setPageHidden(hidden) {
+    this.pageHidden = !!hidden;
+    if (this.localGateWorklet) {
+      try { this.localGateWorklet.port.postMessage({ hidden: this.pageHidden }); } catch {}
+    }
+  }
+
+  setLocalMicMuted(muted) {
+    const isMuted = !!muted;
+    this.localMicActive = !isMuted;
+    if (isMuted) this.localGateOpen = false;
+    if (this.localGateWorklet && this.ctx) {
+      const now = this.ctx.currentTime || 0;
+      const param = this.localGateWorklet.parameters.get('muted');
+      if (param) {
+        if (typeof param.setTargetAtTime === 'function') {
+          param.setTargetAtTime(isMuted ? 1 : 0, now, 0.005);
+        } else {
+          param.value = isMuted ? 1 : 0;
+        }
+      }
+    }
+    if (isMuted && this.lastSpeakingState) {
+      this.lastSpeakingState = false;
+      this.onLocalSpeakingChange?.(false, 0);
+    }
   }
 
   setRelayTargetsCount(count) {

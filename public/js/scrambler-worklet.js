@@ -377,6 +377,8 @@ class PolyglotNoiseGateProcessor extends AudioWorkletProcessor {
     this.gateGain = 0;
     this.telemetrySamples = 0;
     this.telemetryInterval = Math.max(128, Math.round(sampleRate * 0.05));
+    this.pageHidden = false;
+    this.lastPostedGateOpen = false;
 
     // RNNoise WASM state (48 kHz, 480-sample frames = 10 ms)
     this.rnFrameSize = 480;
@@ -387,6 +389,7 @@ class PolyglotNoiseGateProcessor extends AudioWorkletProcessor {
     this.lastVadProb = 0;
     this.smoothVad = 0;
     this.rnnoiseReady = false;
+    this.rnnoiseInitFailed = false;
     this.rnMod = null;
     this.rnState = 0;
     this.rnInPtr = 0;
@@ -394,22 +397,7 @@ class PolyglotNoiseGateProcessor extends AudioWorkletProcessor {
     this.rnInView = null;
     this.rnOutView = null;
 
-    if (sampleRate === 48000 && typeof globalThis.createRNNWasmModuleSync === 'function') {
-      try {
-        const mod = globalThis.createRNNWasmModuleSync();
-        if (mod && typeof mod._rnnoise_create === 'function') {
-          this.rnMod = mod;
-          this.rnState = mod._rnnoise_create();
-          this.rnInPtr = mod._malloc(this.rnFrameSize * 4);
-          this.rnOutPtr = mod._malloc(this.rnFrameSize * 4);
-          this.rnInView = mod.HEAPF32.subarray(this.rnInPtr >> 2, (this.rnInPtr >> 2) + this.rnFrameSize);
-          this.rnOutView = mod.HEAPF32.subarray(this.rnOutPtr >> 2, (this.rnOutPtr >> 2) + this.rnFrameSize);
-          this.rnnoiseReady = true;
-        }
-      } catch {
-        this.rnnoiseReady = false;
-      }
-    }
+    this.initRnnoise();
 
     this.destroyed = false;
     this.port.onmessage = (event) => {
@@ -417,8 +405,40 @@ class PolyglotNoiseGateProcessor extends AudioWorkletProcessor {
       if (data.destroy === true) {
         this.destroyed = true;
         this.destroyRnnoise();
+        return;
+      }
+      if (data.initRnnoise === true) {
+        this.rnnoiseInitFailed = false;
+        this.initRnnoise();
+      }
+      if (typeof data.hidden === 'boolean') {
+        this.pageHidden = data.hidden;
       }
     };
+  }
+
+  initRnnoise() {
+    if (this.rnnoiseReady || this.rnnoiseInitFailed) return false;
+    if (sampleRate !== 48000 || typeof globalThis.createRNNWasmModuleSync !== 'function') {
+      return false;
+    }
+    try {
+      const mod = globalThis.createRNNWasmModuleSync();
+      if (mod && typeof mod._rnnoise_create === 'function') {
+        this.rnMod = mod;
+        this.rnState = mod._rnnoise_create();
+        this.rnInPtr = mod._malloc(this.rnFrameSize * 4);
+        this.rnOutPtr = mod._malloc(this.rnFrameSize * 4);
+        this.rnInView = mod.HEAPF32.subarray(this.rnInPtr >> 2, (this.rnInPtr >> 2) + this.rnFrameSize);
+        this.rnOutView = mod.HEAPF32.subarray(this.rnOutPtr >> 2, (this.rnOutPtr >> 2) + this.rnFrameSize);
+        this.rnnoiseReady = true;
+        return true;
+      }
+    } catch {
+      this.rnnoiseReady = false;
+      this.rnnoiseInitFailed = true;
+    }
+    return false;
   }
 
   destroyRnnoise() {
@@ -451,7 +471,11 @@ class PolyglotNoiseGateProcessor extends AudioWorkletProcessor {
 
     const n = input.length;
     const threshold = parameters.threshold ? parameters.threshold[0] : 0.012;
-    const aiActive = this.rnnoiseReady && (parameters.aiDenoise ? parameters.aiDenoise[0] : 1) >= 0.5;
+    const aiRequested = (parameters.aiDenoise ? parameters.aiDenoise[0] : 1) >= 0.5;
+    if (aiRequested && !this.rnnoiseReady && !this.rnnoiseInitFailed) {
+      this.initRnnoise();
+    }
+    const aiActive = this.rnnoiseReady && aiRequested;
     const isMuted = (parameters.muted ? parameters.muted[0] : 0) >= 0.5;
 
     let rawSumSq = 0;
@@ -511,7 +535,7 @@ class PolyglotNoiseGateProcessor extends AudioWorkletProcessor {
     if (rms < this.noiseFloor) {
       this.noiseFloor = this.noiseFloor * 0.85 + rms * 0.15;
     } else if (!this.gateOpen) {
-      this.noiseFloor = Math.min(0.008, rms, this.noiseFloor * 1.002);
+      this.noiseFloor = Math.min(0.025, rms, this.noiseFloor * 1.002);
     }
 
     const openThreshold = Math.max(threshold, this.noiseFloor * 2.8);
@@ -519,22 +543,22 @@ class PolyglotNoiseGateProcessor extends AudioWorkletProcessor {
     const effectiveThresh = this.gateOpen ? closeThreshold : openThreshold;
 
     const isClickLike = aiActive
-      ? (crest > 9.5 && clickRms > voiceRms * 1.3)
-      : (crest > 8.5 || clickRms > voiceRms * 1.15);
+      ? (crest > 8.5 && clickRms > voiceRms * 1.15)
+      : (crest > 7.5 || clickRms > voiceRms * 1.05);
 
     const isVoiceFrame = !isMuted && !isClickLike && rms >= effectiveThresh && (
       aiActive
-        ? this.smoothVad >= (this.gateOpen ? 0.15 : 0.35)
+        ? this.smoothVad >= (this.gateOpen ? 0.25 : 0.62)
         : voiceRms >= effectiveThresh * 0.7
     );
 
     const minSustainedFrames = aiActive
-      ? Math.max(2, Math.round((sampleRate * 0.015) / n))
-      : Math.max(2, Math.round((sampleRate * 0.045) / n));
+      ? Math.max(2, Math.round((sampleRate * 0.035) / n))
+      : Math.max(2, Math.round((sampleRate * 0.055) / n));
     if (isVoiceFrame) {
       this.aboveFrames++;
       if (this.gateOpen || this.aboveFrames >= minSustainedFrames) {
-        this.holdSamplesLeft = Math.round(sampleRate * 0.45);
+        this.holdSamplesLeft = Math.round(sampleRate * 0.28);
       }
     } else {
       this.aboveFrames = Math.max(0, this.aboveFrames - 1);
@@ -562,9 +586,11 @@ class PolyglotNoiseGateProcessor extends AudioWorkletProcessor {
       }
     }
 
+    const gateTransition = this.gateOpen !== this.lastPostedGateOpen;
     this.telemetrySamples += n;
-    if (this.telemetrySamples >= this.telemetryInterval) {
+    if (gateTransition || (!this.pageHidden && this.telemetrySamples >= this.telemetryInterval)) {
       this.telemetrySamples = 0;
+      this.lastPostedGateOpen = this.gateOpen;
       this.port.postMessage({
         gateOpen: this.gateOpen,
         level: Math.min(1, rms * 8),

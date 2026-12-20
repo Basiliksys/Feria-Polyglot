@@ -183,3 +183,104 @@ test('vendored rnnoise-sync.js initializes WebAssembly and processes a 480-sampl
     mod._rnnoise_destroy(state);
   }
 });
+
+test('PolyglotNoiseGateProcessor requires vadProb >= 0.62 and sustained frames under RNNoise', () => {
+  let fakeVadProb = 0.45;
+  const heap = new Float32Array(2048);
+  const fakeMod = {
+    HEAPF32: heap,
+    _rnnoise_create: () => 42,
+    _malloc: (bytes) => {
+      fakeMod._nextPtr = (fakeMod._nextPtr || 0) + bytes;
+      return fakeMod._nextPtr - bytes;
+    },
+    _free: () => {},
+    _rnnoise_destroy: () => {},
+    _rnnoise_process_frame: (_st, outPtr, inPtr) => {
+      const inOff = inPtr >> 2;
+      const outOff = outPtr >> 2;
+      for (let i = 0; i < 480; i++) heap[outOff + i] = heap[inOff + i];
+      return fakeVadProb;
+    }
+  };
+
+  const NoiseGate = loadNoiseGateProcessor({ createRNNWasmModuleSync: () => fakeMod });
+  const proc = new NoiseGate();
+
+  // Mid-level vadProb (0.45: typical keyboard click / distant background voice) stays closed
+  runQuanta(proc, 4800, (idx) => 0.05 * Math.sin((2 * Math.PI * 300 * idx) / 48000), {
+    threshold: 0.012,
+    aiDenoise: 1
+  });
+  assert.equal(proc.gateOpen, false, 'vadProb 0.45 must keep gate closed');
+
+  // Strong speech vadProb (0.9) opens cleanly
+  fakeVadProb = 0.9;
+  runQuanta(proc, 4800, (idx) => 0.05 * Math.sin((2 * Math.PI * 300 * idx) / 48000), {
+    threshold: 0.012,
+    aiDenoise: 1
+  });
+  assert.equal(proc.gateOpen, true, 'vadProb 0.9 must open the gate');
+});
+
+test('PolyglotNoiseGateProcessor suppresses periodic telemetry when hidden and supports lazy initRnnoise', () => {
+  let factoryCalls = 0;
+  const heap = new Float32Array(2048);
+  const fakeMod = {
+    HEAPF32: heap,
+    _rnnoise_create: () => 7,
+    _malloc: (bytes) => {
+      fakeMod._nextPtr = (fakeMod._nextPtr || 0) + bytes;
+      return fakeMod._nextPtr - bytes;
+    },
+    _free: () => {},
+    _rnnoise_destroy: () => {},
+    _rnnoise_process_frame: (_st, outPtr, inPtr) => {
+      const inOff = inPtr >> 2;
+      const outOff = outPtr >> 2;
+      for (let i = 0; i < 480; i++) heap[outOff + i] = heap[inOff + i];
+      return 0.95;
+    }
+  };
+
+  const registered = Object.create(null);
+  const sandbox = {
+    AudioWorkletProcessor: FakeAudioWorkletProcessor,
+    registerProcessor: (name, klass) => { registered[name] = klass; },
+    RelayProtocol: protocol,
+    sampleRate: 48000,
+    currentTime: 0,
+    ArrayBuffer,
+    Float32Array,
+    Int16Array,
+    Math,
+    globalThis: {}
+  };
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(SOURCE, sandbox, { filename: 'scrambler-worklet.js' });
+  const NoiseGate = registered['polyglot-noise-gate-processor'];
+  const proc = new NoiseGate();
+
+  assert.equal(proc.rnnoiseReady, false);
+  sandbox.createRNNWasmModuleSync = () => {
+    factoryCalls++;
+    return fakeMod;
+  };
+  proc.port.send({ initRnnoise: true });
+  assert.equal(proc.rnnoiseReady, true);
+  assert.equal(factoryCalls, 1);
+
+  // When hidden, silence must emit zero periodic meter messages
+  proc.port.send({ hidden: true });
+  runQuanta(proc, 48000, () => 0, { threshold: 0.012, aiDenoise: 1 });
+  assert.equal(proc.port.messages.length, 0, 'hidden silence must emit zero telemetry messages');
+
+  // Gate-open transition MUST still post immediately while hidden
+  runQuanta(proc, 7200, (idx) => {
+    const t = idx / 48000;
+    return 0.06 * Math.sin(2 * Math.PI * 300 * t) + 0.04 * Math.sin(2 * Math.PI * 700 * t);
+  }, { threshold: 0.012, aiDenoise: 1 });
+  assert.equal(proc.gateOpen, true);
+  assert.equal(proc.port.messages.length, 1, 'only the gateOpen transition should post while hidden');
+  assert.equal(proc.port.messages[0].gateOpen, true);
+});

@@ -573,6 +573,7 @@
 
       case 'PEER_JOINED':
         state.peers.set(msg.peer.clientId, msg.peer);
+        audioEngine.setPeerAudioPref(msg.peer.clientId, getPeerAudioPref(msg.peer));
         setupPeerConnection(msg.peer.clientId).catch((err) => {
           console.warn('[webrtc] peer setup failed:', msg.peer.clientId, err.message);
         });
@@ -740,14 +741,18 @@
 
       let lastSpeakingSent = null;
       audioEngine.onLocalSpeakingChange = (isSpeaking, level) => {
-        $('micLevelBar').style.transform = `scaleX(${Math.max(0, Math.min(1, Number(level) || 0))})`;
+        if (!document.hidden) {
+          $('micLevelBar').style.transform = `scaleX(${Math.max(0, Math.min(1, Number(level) || 0))})`;
+        }
         const now = Date.now();
         if (window.PeerSession.shouldSendSpeakingUpdate(lastSpeakingSent, isSpeaking, level, now)) {
           lastSpeakingSent = { at: now, isSpeaking, level };
           wsSend({ type: 'SPEAKING_STATE', isSpeaking, level });
         }
-        const selfCard = document.querySelector('.peer-card.self-card');
-        if (selfCard) selfCard.classList.toggle('speaking', isSpeaking);
+        if (!document.hidden) {
+          const selfCard = document.querySelector('.peer-card.self-card');
+          if (selfCard) selfCard.classList.toggle('speaking', isSpeaking);
+        }
         if (sessionRecorder && sessionRecorder.isRecording()) {
           const selfLang = getLanguage(state.activeLanguageId);
           const whisperPeer = state.whisperTargetId ? state.peers.get(state.whisperTargetId) : null;
@@ -843,6 +848,7 @@
     state.micMuted = !state.micMuted;
     const track = state.localStream?.getAudioTracks()[0];
     if (track) track.enabled = !state.micMuted;
+    audioEngine.setLocalMicMuted?.(state.micMuted);
     updateMicButtonUi();
   });
 
@@ -1038,7 +1044,7 @@
   }
 
   function initNoiseGateFromStorage() {
-    let saved = 25;
+    let saved = 30;
     try {
       const raw = localStorage.getItem(LS_KEYS.NOISE_GATE);
       if (raw !== null) saved = Number(raw);
@@ -1249,6 +1255,9 @@
     const diff = window.PeerSession.reconcilePeers(state.peers, snapshot);
     for (const id of diff.removed) cleanupPeerConnection(id);
     state.peers = snapshot;
+    for (const peer of state.peers.values()) {
+      audioEngine.setPeerAudioPref(peer.clientId, getPeerAudioPref(peer));
+    }
     for (const peer of diff.added) {
       setupPeerConnection(peer.clientId).catch((err) => {
         console.error('[webrtc] setup failed:', peer.clientId, err.message);
@@ -1863,6 +1872,15 @@
           muteBtn.setAttribute('aria-label', `${t('peer_sound_btn')}: ${peerDisplayName}`);
           muteBtn.textContent = pref.muted ? t('peer_mute_btn') : t('peer_sound_btn');
         }
+
+        const slider = card.querySelector('input[type="range"]');
+        if (slider && document.activeElement !== slider) {
+          slider.value = String(pref.volume);
+        }
+        const pctLabel = card.querySelector('.peer-vol-pct');
+        if (pctLabel) {
+          pctLabel.textContent = `${volPct}%`;
+        }
         continue;
       }
 
@@ -1960,6 +1978,7 @@
   }
 
   function updatePeerSpeakingDom(peer) {
+    if (document.hidden) return;
     const card = document.querySelector(`.peer-card[data-client-id="${peer.clientId}"]`);
     if (card) {
       card.classList.toggle('speaking', !!peer.isSpeaking);
@@ -2701,7 +2720,19 @@
     }
   }, { passive: true });
   document.addEventListener('visibilitychange', () => {
+    audioEngine.setPageHidden?.(document.hidden);
     audioEngine.ensureRunning?.();
+    if (!document.hidden) {
+      for (const peer of state.peers.values()) {
+        updatePeerSpeakingDom(peer);
+      }
+      const selfCard = document.querySelector('.peer-card.self-card');
+      if (selfCard) selfCard.classList.toggle('speaking', !!audioEngine.lastSpeakingState);
+      if (!audioEngine.lastSpeakingState) {
+        const bar = $('micLevelBar');
+        if (bar) bar.style.transform = 'scaleX(0)';
+      }
+    }
   });
   window.addEventListener('focus', () => {
     audioEngine.ensureRunning?.();

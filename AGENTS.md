@@ -83,10 +83,12 @@ This file is the single quick-entry reference for the **Feria Polyglot** (`Feria
    In `TransportStateMachine`, `RECONNECTING` keeps `probing = false`, and when WS is open `relayAvailable` must be `true` so peers never get stuck in "Reconnecting...". `noteDirectConnected()` preserves `directAttempts` until `stableDirectMs` (60 s) elapses before a failure, transient `disconnected` states wait 4 s before failing over, and automatic `restartIce()` skips already-connected PCs (`!force && isPcConnected(pc)`).
 4. **Smooth `relaySources` transfer in `attachPeerStream`.**
    Recreating `RTCPeerConnection` must not destroy active relay buffers (`cleanupPeerConnection(..., { keepTransport: true })`, preserving `relaySources` and `nextRelayTime` in `attachPeerStream`).
-5. **Background Tabs & Microsoft Edge (`SilentSinkSuspender` / `Sleeping Tabs`).**
-   - `ensureKeepAliveAudio()` generates an infrasonic pilot (`18 Hz`, `gain = 0.00035`, `-69 dBFS`) into `MediaStreamDestination` and `ctx.destination`, attaches `<audio>` elements to `document.body`, and acquires Web Lock `'feria-polyglot-audio-active'`.
-   - Because the noise gate (`PolyglotNoiseGateProcessor`) runs on the audio render thread rather than main-thread `setInterval`, `document.hidden === true` no longer forces the gate open — clicks and typing remain suppressed even when players are in Foundry VTT or another tab.
+5. **Background Tabs & Chrome/Edge (`SilentSinkSuspender` / Foundry VTT).**
+   - `AudioContext` requests `{ latencyHint: 'balanced', sampleRate: 48000 }` (falling back to `{ latencyHint: 'balanced' }`) so 48 kHz RNNoise always initializes even on 44.1 kHz Windows headsets and Chrome background tabs have headroom when Foundry VTT hogs the GPU.
+   - `ensureKeepAliveAudio()` generates an infrasonic pilot (`18 Hz`, `gain = 0.00035`, `-69 dBFS`) into `MediaStreamDestination` and `ctx.destination`, attaches `<audio>` elements to `document.body`, acquires Web Lock `'feria-polyglot-audio-active'`, and re-syncs all peer chains' `sendGain` (`{ immediate: true }`) whenever `ctx.state` returns to `'running'`.
+   - `PolyglotNoiseGateProcessor` runs on the audio render thread with RNNoise VAD thresholds `openVad = 0.62`, `closeVad = 0.25`, `35 ms` sustained open (`55 ms` DSP fallback), `280 ms` hold, and adaptive `noiseFloor` cap `0.025`. When `document.hidden === true`, `audioEngine.setPageHidden(true)` suppresses periodic 50 ms meter `postMessage` IPC (while still emitting `gateOpen` transitions immediately), `app.js` skips mic-bar/speaking DOM mutations until foregrounded, and the mute-sync poll runs every `1000 ms` (manual toggle calls `setLocalMicMuted()` immediately).
    - `ensureRunning()` is called on `visibilitychange`, `focus`, `blur`, `PEER_SPEAKING_UPDATE`, and in the 1-second tick.
+   - **Peer volume rejoin persistence:** `applyPeerSnapshot` and `PEER_JOINED` pre-seed `audioEngine.setPeerAudioPref(...)` before any async WebRTC/relay chain setup; `createProcessingChain` initializes `sendGain.gain.value` from `options.userVolume`/`userMuted`, and `syncChainOutputGain` calls `cancelScheduledValues(now)` before `setValueAtTime` (immediate/suspended) or `setTargetAtTime` (running).
 6. **Dark-fantasy aesthetic without color emoji.**
    `sanitizeGlyph()` in `state-store.js` blocks `\p{Extended_Pictographic}`. Use only monochrome runic/symbolic glyphs (`◈❧ᛏΔΨ⸸ᛉ≈◉✦‡⊘Ѫ⌬ᚱ☽†♔❖`).
 7. **Upstash REST API & Render single-instance.**
@@ -138,7 +140,7 @@ $env:NODE_ENV='production'; $env:FERIA_DM_PIN='9999'; $env:UPSTASH_REDIS_REST_UR
 npm start
 ```
 
-Expected result after changes: **all 105/105 tests** in `npm test` must pass (`fail 0`).
+Expected result after changes: **all 109/109 tests** in `npm test` must pass (`fail 0`).
 
 ---
 

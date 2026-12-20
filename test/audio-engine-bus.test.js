@@ -18,6 +18,15 @@ class FakeParam {
   constructor(value = 0) {
     this.value = value;
     this.calls = [];
+    this.canceled = [];
+    this.setValues = [];
+  }
+  cancelScheduledValues(time) {
+    this.canceled.push(time);
+  }
+  setValueAtTime(value, time) {
+    this.value = value;
+    this.setValues.push({ value, time });
   }
   setTargetAtTime(value, time, tau) {
     this.value = value;
@@ -63,7 +72,8 @@ class FakeAudioWorkletNode extends FakeNode {
 }
 
 class FakeAudioContext {
-  constructor() {
+  constructor(options) {
+    this.options = options || null;
     this.sampleRate = 48000;
     this.currentTime = 0;
     this.state = 'running';
@@ -465,4 +475,49 @@ test('self-monitor builder preview updates DSP params in place without leaking w
 
   await engine.enableSelfMonitor(false);
   assert.equal(engine.selfMonitorChain, null);
+});
+
+test('attachPeerStream and ensureRelayChain apply pre-seeded peerAudioPrefs immediately', async () => {
+  const engine = createEngine();
+  await engine.ensureInitialized();
+  engine.ctx.state = 'suspended';
+
+  engine.setPeerAudioPref('p1', { volume: 0.35, muted: false });
+  engine.setPeerAudioPref('p2', { volume: 1.4, muted: false });
+
+  await engine.attachPeerStream('p1', { id: 's1' }, { languageId: 'common', understood: true });
+  const c1 = engine.peerChains.get('p1');
+  assert.equal(c1.sendGain.gain.value, 0.35);
+  assert.ok(c1.sendGain.gain.canceled.length >= 1, 'cancelScheduledValues called before setting gain');
+  assert.ok(c1.sendGain.gain.setValues.length >= 1, 'setValueAtTime called for immediate gain');
+
+  const c2 = await engine.ensureRelayChain('p2', { languageId: 'common', understood: true });
+  assert.equal(c2.sendGain.gain.value, 1.4);
+  assert.ok(c2.sendGain.gain.setValues.length >= 1);
+
+  // When ctx transitions to running, all chains re-sync immediately.
+  c1.sendGain.gain.setValues.length = 0;
+  c2.sendGain.gain.setValues.length = 0;
+  engine.ctx.state = 'running';
+  engine.ctx.onstatechange();
+  assert.equal(c1.sendGain.gain.value, 0.35);
+  assert.equal(c2.sendGain.gain.value, 1.4);
+  assert.ok(c1.sendGain.gain.setValues.length >= 1);
+  assert.ok(c2.sendGain.gain.setValues.length >= 1);
+});
+
+test('AudioContext requests balanced latency and 48 kHz sampleRate, and setPageHidden notifies gate worklet', async () => {
+  const engine = createEngine();
+  await engine.ensureInitialized();
+  assert.deepEqual({ ...engine.ctx.options }, { latencyHint: 'balanced', sampleRate: 48000 });
+
+  await engine.setLocalStream({ getAudioTracks: () => [{ enabled: true }] });
+  try {
+    engine.setPageHidden(true);
+    assert.equal(engine.pageHidden, true);
+    const lastMsg = engine.localGateWorklet.port.posted[engine.localGateWorklet.port.posted.length - 1];
+    assert.deepEqual({ ...lastMsg }, { hidden: true });
+  } finally {
+    engine.teardownLocalPipeline();
+  }
 });
