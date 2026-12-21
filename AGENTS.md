@@ -31,12 +31,14 @@ This file is the single quick-entry reference for the **Feria Polyglot** (`Feria
 ### Client (`public/`)
 | File | Purpose |
 | --- | --- |
-| `public/index.html` | Markup for lobby, voice hall, Language Builder, DM dashboard, runic chronicle, handout modal, and script loading in strict order: `audio-protocol.js` -> `dsp-bus-registry.js` -> `peer-session.js` -> `audio-engine.js` -> `i18n.js` -> `app.js`. |
+| `public/index.html` | Markup for lobby, voice hall, Language Builder, DM dashboard, runic chronicle, handout modal, and script loading in strict order: `audio-protocol.js` -> `dsp-bus-registry.js` -> `peer-session.js` -> `deepfilternet-loader.js` -> `audio-engine.js` -> `session-recorder.js` -> `i18n.js` -> `app.js`. |
 | `public/css/styles.css` | Dark-fantasy styling (grimoire, engraved plaques, uncial/small-caps typography, `.conn-dot`, `.session-status`, `.ui-lang-switch`). |
 | `public/js/audio-protocol.js` | UMD module (browser + `AudioWorklet` + Node): binary relay frame `v1` (`encodeRelayFrame`, `decodeRelayFrame`), `RelayPcmEncoder` (downsampling to `24000 Hz`, 20ms chunks of `480` samples, `800 ms` hold), `chunkRelayTargets` (max 8 IDs per frame). |
 | `public/js/dsp-bus-registry.js` | UMD module: ref-counted `DspBusRegistry` — shared DSP buses per `mode|preset` pair to avoid duplicating heavy `AudioWorkletNode` and `ConvolverNode` instances per peer. |
 | `public/js/peer-session.js` | UMD module of pure WebRTC/session logic: `reconcilePeers`, `TransportStateMachine`, `PerfectNegotiator`, `shouldSendRelay`, `shouldPlayRelay`, `shouldSendSpeakingUpdate`, `capIceQueue`. |
-| `public/vendor/rnnoise-sync.js` | Vendored `@jitsi/rnnoise-wasm` synchronous Emscripten WASM module loaded in `AudioWorkletGlobalScope` for real-time neural noise/typing suppression (`createRNNWasmModuleSync`). |
+| `public/vendor/rnnoise-sync.js` | Vendored `@jitsi/rnnoise-wasm` synchronous Emscripten WASM module loaded in `AudioWorkletGlobalScope` as the lightweight fallback neural denoiser (`createRNNWasmModuleSync`). |
+| `public/vendor/deepfilternet/deepfilternet-worklet-processor.js` | Vendored MIT `AudioWorkletProcessor` from `@workadventure/noise-suppression@0.2.0` (`workadventure-deepfilternet`) running 48 kHz DeepFilterNet3 WASM (`df_bg.wasm` + `DeepFilterNet3_onnx.tar.gz` fetched from jsDelivr/unpkg and cached in `CacheStorage`). |
+| `public/js/deepfilternet-loader.js` | Zero-dependency loader (`window.FeriaDeepFilterNet`): `CacheStorage` (`feria-dfn3-v1`), CDN fallback, gzip header check, `WebAssembly.Module` compilation cache, pause-gate/postGain/overload config. |
 | `public/js/scrambler-worklet.js` | Three `AudioWorkletProcessor` classes: `PolyglotScramblerProcessor` (randomized grains, formant vowel synthesis, soft consonant breath `burstEnv = 0.4`, bypass outside gibberish), `PolyglotRelayTapProcessor` (zero-copy Int16 PCM transfer), and `PolyglotNoiseGateProcessor` (25 ms lookahead, spectral voice/click classifier, crest rejection, and optional RNNoise WASM denoiser). |
 | `public/js/audio-engine.js` | `PolyglotAudioEngine`: mic chain (`HP 100Hz -> LP 12kHz -> localGateWorklet -> DynamicsCompressorNode -> 1.25x makeup -> localDest` + `relayTap`), `DspBusRegistry`, `relaySources` migration in `attachPeerStream`, anti-Edge `ensureKeepAliveAudio()` + `ensureRunning()`. |
 | `public/js/i18n.js` | UMD bilingual UI module (`EN / UK`, defaults to `en`, persisted in `localStorage` `feria_ui_lang`): `DICTS`, `BUILTIN_LANG_EN`, `BUILTIN_LANG_UK` for the 16 built-in languages, `t()`, `langName()`, `applyDom()`. |
@@ -56,7 +58,8 @@ This file is the single quick-entry reference for the **Feria Polyglot** (`Feria
 
 ### A. Live Audio Stream (Outbound + Inbound)
 1. **Microphone Capture (`initLocalAudio` -> `audioEngine.setLocalStream`):**
-   - `getUserMedia` runs with `echoCancellation: true`, `noiseSuppression: true`, `autoGainControl: false` (AGC is off because it boosts background noise during pauses).
+   - `getUserMedia` disables browser `noiseSuppression` when AI Denoise (`deepfilternet` or `rnnoise`) is active to avoid double-suppression (`noiseSuppression: !useAi`), and keeps `echoCancellation: true`, `autoGainControl: false`.
+   - **DeepFilterNet3 (Pro) + RNNoise fallback:** `setLocalStream()` immediately arms RNNoise so there is zero un-gated gap, then asynchronously splices `localLpFilter -> workadventure-deepfilternet -> localGateWorklet` once ready, sets `localGateWorklet` `aiDenoise` to `0` (never double-denoise!), and relaxes `localCompressor` (`-14 dB`, ratio `3`, makeup `1.0`). On CDN/init error or `onOverload` (`maxLoad: 0.7`), it automatically disposes DeepFilterNet3, restores RNNoise (`aiDenoise = 1`), and notifies `#aiDenoiseStatus` (with toast on overload).
    - Chain: `MediaStreamSource -> HP (100 Hz) -> LP (12 kHz) -> PolyglotNoiseGateProcessor (25 ms lookahead + spectral voice/click + RNNoise WASM) -> DynamicsCompressor (-28 dB, ratio 3.5) -> MakeupGain (1.25) -> localDest (for WebRTC) -> relayTap (AudioWorklet 24 kHz Int16)`.
    - Noise gate runs on the real-time audio thread before compression: adaptive `noiseFloor` (capped at `0.008`), spectral voice (`140-2200 Hz`) vs click (`> 2800 Hz`) classifier, crest-factor rejection, `45 ms` sustained-voice attack, `320 ms` hold window, and optional RNNoise WASM `vadProb` gating.
 2. **Transport (Direct vs Relay):**
@@ -140,7 +143,7 @@ $env:NODE_ENV='production'; $env:FERIA_DM_PIN='9999'; $env:UPSTASH_REDIS_REST_UR
 npm start
 ```
 
-Expected result after changes: **all 109/109 tests** in `npm test` must pass (`fail 0`).
+Expected result after changes: **all 112/112 tests** in `npm test` must pass (`fail 0`).
 
 ---
 

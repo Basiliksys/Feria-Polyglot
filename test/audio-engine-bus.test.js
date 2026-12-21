@@ -521,3 +521,165 @@ test('AudioContext requests balanced latency and 48 kHz sampleRate, and setPageH
     engine.teardownLocalPipeline();
   }
 });
+
+test('DeepFilterNet3 splices in before localGateWorklet, disables double RNNoise, and falls back on overload', async () => {
+  let dfnDisposed = 0;
+  let capturedOnOverload = null;
+  let dfnNode = null;
+  const registryApi = require('../public/js/dsp-bus-registry');
+  const registry = registryApi.DspBusRegistry;
+  registry.keyFor = registryApi.keyFor;
+  registry.presetSignature = registryApi.presetSignature;
+  const win = {
+    AudioContext: FakeAudioContext,
+    RelayProtocol: { int16ToFloat32: (pcm) => Float32Array.from(pcm, (v) => v / 32768) },
+    FeriaDeepFilterNet: {
+      createDeepFilterNetNode: async (_ctx, opts) => {
+        capturedOnOverload = opts.onOverload;
+        dfnNode = new FakeNode(_ctx, 'dfn3');
+        dfnNode.port = { postMessage() {}, addEventListener() {}, removeEventListener() {}, start() {} };
+        return {
+          node: dfnNode,
+          ready: Promise.resolve({ frameSize: 480 }),
+          dispose() {
+            dfnDisposed++;
+            dfnNode.disconnect();
+          }
+        };
+      }
+    }
+  };
+  const sandbox = {
+    window: win,
+    document: { createElement: () => ({ play: () => Promise.resolve(), srcObject: null }) },
+    AudioWorkletNode: FakeAudioWorkletNode,
+    DspBusRegistry: registry,
+    console: { ...console, warn: () => {} },
+    setInterval,
+    clearInterval,
+    Float32Array,
+    Int16Array
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(ENGINE_SOURCE, sandbox, { filename: 'audio-engine.js' });
+  const eng = new sandbox.window.PolyglotAudioEngine();
+  const seen = [];
+  eng.onDenoiseStatusChange = (e, r) => seen.push(`${e}:${r || ''}`);
+
+  await eng.setLocalStream({ getAudioTracks: () => [{ enabled: true }] });
+  // Allow async DeepFilterNet3 splice to settle.
+  await new Promise((r) => setTimeout(r, 15));
+
+  try {
+    assert.equal(eng.activeDenoiseEngine, 'deepfilternet');
+    assert.ok(eng.localLpFilter.connections.includes(dfnNode), 'localLpFilter connects to DeepFilterNet3 node');
+    assert.ok(dfnNode.connections.includes(eng.localGateWorklet), 'DeepFilterNet3 node connects to gate worklet');
+    assert.equal(eng.localGateWorklet.parameters.get('aiDenoise').value, 0, 'RNNoise inside gate disabled to prevent double denoising');
+    assert.equal(eng.localCompressor.threshold.value, -14);
+    assert.ok(seen.includes('loading:'));
+    assert.ok(seen.includes('deepfilternet:'));
+
+    // Trigger CPU overload -> automatic fallback to RNNoise
+    capturedOnOverload(0.85);
+    assert.equal(dfnDisposed, 1);
+    assert.equal(eng.activeDenoiseEngine, 'rnnoise');
+    assert.ok(eng.localLpFilter.connections.includes(eng.localGateWorklet), 'fallback routes directly to gate worklet');
+    assert.equal(eng.localGateWorklet.parameters.get('aiDenoise').value, 1, 'RNNoise re-enabled on fallback');
+    assert.ok(seen.includes('rnnoise:overload'));
+
+    // Switch to off
+    eng.setAiDenoiseMode('off');
+    await new Promise((r) => setTimeout(r, 5));
+    assert.equal(eng.activeDenoiseEngine, 'off');
+    assert.equal(eng.localGateWorklet.parameters.get('aiDenoise').value, 0);
+  } finally {
+    eng.teardownLocalPipeline();
+  }
+});
+
+test('DeepFilterNet3 falls back cleanly to RNNoise on load failure', async () => {
+  const registryApi = require('../public/js/dsp-bus-registry');
+  const registry = registryApi.DspBusRegistry;
+  registry.keyFor = registryApi.keyFor;
+  registry.presetSignature = registryApi.presetSignature;
+  const win = {
+    AudioContext: FakeAudioContext,
+    RelayProtocol: { int16ToFloat32: (pcm) => Float32Array.from(pcm, (v) => v / 32768) },
+    FeriaDeepFilterNet: {
+      createDeepFilterNetNode: async () => { throw new Error('CDN blocked'); }
+    }
+  };
+  const sandbox = {
+    window: win,
+    document: { createElement: () => ({ play: () => Promise.resolve(), srcObject: null }) },
+    AudioWorkletNode: FakeAudioWorkletNode,
+    DspBusRegistry: registry,
+    console: { ...console, warn: () => {} },
+    setInterval,
+    clearInterval,
+    Float32Array,
+    Int16Array
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(ENGINE_SOURCE, sandbox, { filename: 'audio-engine.js' });
+  const eng = new sandbox.window.PolyglotAudioEngine();
+  let lastReason = null;
+  eng.onDenoiseStatusChange = (_e, r) => { lastReason = r; };
+
+  await eng.setLocalStream({ getAudioTracks: () => [{ enabled: true }] });
+  await new Promise((r) => setTimeout(r, 15));
+
+  try {
+    assert.equal(eng.activeDenoiseEngine, 'rnnoise');
+    assert.equal(lastReason, 'fallback');
+    assert.equal(eng.localGateWorklet.parameters.get('aiDenoise').value, 1);
+    assert.ok(eng.localLpFilter.connections.includes(eng.localGateWorklet));
+  } finally {
+    eng.teardownLocalPipeline();
+  }
+});
+
+test('FeriaDeepFilterNet loader caches fetched assets, falls back to secondary URL, and preserves gzip header', async () => {
+  const loader = require('../public/js/deepfilternet-loader');
+  const gz = new Uint8Array([0x1f, 0x8b, 0x08, 0x00]).buffer;
+  const kept = await loader.ensureGzippedModel(gz);
+  assert.equal(kept, gz, 'already-gzipped buffer returned untouched');
+
+  const store = new Map();
+  const fakeCaches = {
+    async open() {
+      return {
+        async match(url) { return store.get(url) || null; },
+        async put(url, res) { store.set(url, res); }
+      };
+    }
+  };
+  const fetched = [];
+  const fakeFetch = async (url) => {
+    fetched.push(url);
+    if (url.includes('primary')) return { ok: false, status: 503 };
+    const payload = new Uint8Array([1, 2, 3, 4]).buffer;
+    return {
+      ok: true,
+      status: 200,
+      arrayBuffer: async () => payload,
+      clone: () => ({ ok: true, arrayBuffer: async () => payload })
+    };
+  };
+
+  const b1 = await loader.fetchCachedArrayBuffer(['https://primary.invalid/a', 'https://secondary.invalid/a'], {
+    fetchImpl: fakeFetch,
+    cachesImpl: fakeCaches
+  });
+  assert.equal(b1.byteLength, 4);
+  assert.deepEqual(fetched, ['https://primary.invalid/a', 'https://secondary.invalid/a']);
+
+  // Second call must hit CacheStorage without fetching.
+  fetched.length = 0;
+  const b2 = await loader.fetchCachedArrayBuffer(['https://primary.invalid/a', 'https://secondary.invalid/a'], {
+    fetchImpl: fakeFetch,
+    cachesImpl: fakeCaches
+  });
+  assert.equal(b2.byteLength, 4);
+  assert.equal(fetched.length, 0, 'second read must be served from CacheStorage');
+});

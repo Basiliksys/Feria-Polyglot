@@ -717,12 +717,18 @@
   // -------------------- AUDIO & WEBRTC --------------------
   async function initLocalAudio(deviceId = null) {
     try {
+      const useAi = audioEngine.aiDenoiseMode !== 'off';
+      const baseAudio = {
+        echoCancellation: true,
+        // Avoid browser double-suppression when DeepFilterNet3 / RNNoise is active.
+        noiseSuppression: !useAi,
+        // AGC pumps room noise and keyboard clicks up between words.
+        autoGainControl: false
+      };
       const constraints = {
         audio: deviceId
-          // AGC pumps room noise and keyboard clicks up between words, which
-          // defeats a noise gate. Keep browser NS/EC but fix the mic gain.
-          ? { deviceId: { exact: deviceId }, echoCancellation: true, noiseSuppression: true, autoGainControl: false }
-          : { echoCancellation: true, noiseSuppression: true, autoGainControl: false },
+          ? { deviceId: { exact: deviceId }, ...baseAudio }
+          : baseAudio,
         video: false
       };
 
@@ -1043,6 +1049,34 @@
     try { localStorage.setItem(LS_KEYS.NOISE_GATE, String(clamped)); } catch {}
   }
 
+  function updateDenoiseStatusUi(engine) {
+    const el = $('aiDenoiseStatus');
+    if (!el) return;
+    const normalized = engine || 'off';
+    el.dataset.engine = normalized;
+    const keyMap = {
+      loading: 'ai_denoise_status_loading',
+      deepfilternet: 'ai_denoise_status_dfn3',
+      rnnoise: 'ai_denoise_status_rnnoise',
+      off: 'ai_denoise_status_off'
+    };
+    el.textContent = t(keyMap[normalized] || 'ai_denoise_status_off');
+  }
+
+  audioEngine.onDenoiseStatusChange = (engine, reason) => {
+    updateDenoiseStatusUi(engine);
+    if (reason === 'overload') {
+      showToast(t('ai_denoise_overload_toast'));
+    }
+  };
+
+  function normalizeStoredDenoiseMode(raw) {
+    if (raw === 'deepfilternet' || raw === 'rnnoise' || raw === 'off') return raw;
+    if (raw === '1') return 'deepfilternet';
+    if (raw === '0') return 'off';
+    return 'deepfilternet';
+  }
+
   function initNoiseGateFromStorage() {
     let saved = 30;
     try {
@@ -1051,23 +1085,34 @@
     } catch {}
     applyNoiseGatePct(saved);
 
-    let aiEnabled = true;
+    let mode = 'deepfilternet';
     try {
-      const rawAi = localStorage.getItem(LS_KEYS.AI_DENOISE);
-      if (rawAi !== null) aiEnabled = rawAi === '1';
+      mode = normalizeStoredDenoiseMode(localStorage.getItem(LS_KEYS.AI_DENOISE));
     } catch {}
-    $('aiDenoiseToggle').checked = aiEnabled;
-    audioEngine.setAiDenoiseEnabled(aiEnabled);
+    const selectEl = $('aiDenoiseMode');
+    if (selectEl) selectEl.value = mode;
+    audioEngine.setAiDenoiseMode(mode);
+    updateDenoiseStatusUi(audioEngine.activeDenoiseEngine || (mode === 'off' ? 'off' : 'loading'));
   }
 
   $('noiseGateSlider').addEventListener('input', (e) => {
     applyNoiseGatePct(e.target.value);
   });
 
-  $('aiDenoiseToggle').addEventListener('change', (e) => {
-    const enabled = !!e.target.checked;
-    audioEngine.setAiDenoiseEnabled(enabled);
-    try { localStorage.setItem(LS_KEYS.AI_DENOISE, enabled ? '1' : '0'); } catch {}
+  $('aiDenoiseMode')?.addEventListener('change', async (e) => {
+    const mode = normalizeStoredDenoiseMode(e.target.value);
+    audioEngine.setAiDenoiseMode(mode);
+    try { localStorage.setItem(LS_KEYS.AI_DENOISE, mode); } catch {}
+    const track = state.localStream?.getAudioTracks?.()[0];
+    if (track && typeof track.applyConstraints === 'function') {
+      try {
+        await track.applyConstraints({
+          echoCancellation: true,
+          autoGainControl: false,
+          noiseSuppression: mode === 'off'
+        });
+      } catch {}
+    }
   });
 
   $('stopWhisperBtn').addEventListener('click', () => {
@@ -2697,6 +2742,7 @@
     applyDom(document);
     if (state.lobbyData) renderLobby(state.lobbyData);
     updateMicButtonUi();
+    updateDenoiseStatusUi(audioEngine.activeDenoiseEngine);
     if (state.sessionStatusKey) {
       setSessionStatus(state.sessionStatusKey, state.sessionStatusVars, state.sessionStatus);
     }

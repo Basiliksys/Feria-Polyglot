@@ -83,7 +83,15 @@ test('browser assets referenced by the page are present in the repo', () => {
     const target = path.join(ROOT, 'public', src.replace(/^\//, ''));
     assert.ok(fs.existsSync(target), `missing browser asset: ${src}`);
   }
-  for (const module of ['audio-protocol', 'dsp-bus-registry', 'peer-session', 'audio-engine', 'app']) {
+  for (const module of ['audio-protocol', 'dsp-bus-registry', 'peer-session', 'deepfilternet-loader', 'audio-engine', 'app']) {
     assert.ok(scripts.some((src) => src.includes(module)), `missing script tag for ${module}`);
   }
+  assert.ok(
+    fs.existsSync(path.join(ROOT, 'public', 'vendor', 'deepfilternet', 'deepfilternet-worklet-processor.js')),
+    'vendored DeepFilterNet3 worklet processor exists'
+  );
+  assert.ok(
+    fs.existsSync(path.join(ROOT, 'public', 'vendor', 'deepfilternet', 'LICENSE-MIT.txt')),
+    'vendored DeepFilterNet3 license attribution exists'
+  );
 });

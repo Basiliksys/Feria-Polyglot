@@ -44,7 +44,12 @@ class PolyglotAudioEngine {
 
     this.atmosphericEnabled = true;
     this.dmHearAsGibberish = false;
+    this.aiDenoiseMode = 'deepfilternet'; // 'deepfilternet' | 'rnnoise' | 'off'
     this.aiDenoiseEnabled = true;
+    this.activeDenoiseEngine = 'off'; // 'loading' | 'deepfilternet' | 'rnnoise' | 'off'
+    this.onDenoiseStatusChange = null;
+    this.localDfnHandle = null;
+    this.dfnGeneration = 0;
     this.selfMonitorEnabled = false;
     this.selfMonitorMode = 'gibberish'; // 'gibberish' | 'atmospheric'
     this.currentSelfPreset = null;
@@ -936,6 +941,9 @@ class PolyglotAudioEngine {
     }
     if (generation !== this.localStreamGeneration) return this.gatedLocalStream;
 
+    // Non-blocking: arms RNNoise immediately and upgrades to DeepFilterNet3 once ready.
+    this.applyAiDenoiseMode().catch(() => {});
+
     return this.gatedLocalStream;
   }
 
@@ -944,6 +952,7 @@ class PolyglotAudioEngine {
       clearInterval(this.localVadTimer);
       this.localVadTimer = null;
     }
+    this.disposeDeepFilterNet();
     try { this.relayTap?.port.postMessage({ enabled: false }); } catch {}
     try { this.relayTap?.disconnect(); } catch {}
     try { this.silentMonitorGain?.disconnect(); } catch {}
@@ -1020,19 +1029,155 @@ class PolyglotAudioEngine {
     });
   }
 
-  setAiDenoiseEnabled(enabled) {
-    this.aiDenoiseEnabled = !!enabled;
-    if (!this.ctx) return;
-    if (this.aiDenoiseEnabled) {
-      this.ensureRnnoiseLoaded().catch(() => {});
+  notifyDenoiseStatus(engine, reason = null) {
+    this.activeDenoiseEngine = engine;
+    this.onDenoiseStatusChange?.(engine, reason);
+  }
+
+  disposeDeepFilterNet() {
+    this.dfnGeneration++;
+    const handle = this.localDfnHandle;
+    this.localDfnHandle = null;
+    if (handle) {
+      try { this.localLpFilter?.disconnect(handle.node); } catch {}
+      try { handle.dispose(); } catch {}
     }
+  }
+
+  routeLocalPreGate(useDfnNode) {
+    if (!this.localLpFilter || !this.localGateWorklet) return;
+    try { this.localLpFilter.disconnect(); } catch {}
+    if (useDfnNode && this.localDfnHandle?.node) {
+      try { this.localDfnHandle.node.disconnect(); } catch {}
+      this.localLpFilter.connect(this.localDfnHandle.node);
+      this.localDfnHandle.node.connect(this.localGateWorklet);
+      if (this.localCompressor && this.localMakeupGain) {
+        this.localCompressor.threshold.value = -14;
+        this.localCompressor.ratio.value = 3;
+        this.localMakeupGain.gain.value = 1.0;
+      }
+    } else {
+      this.localLpFilter.connect(this.localGateWorklet);
+      if (this.localCompressor && this.localMakeupGain) {
+        this.localCompressor.threshold.value = -28;
+        this.localCompressor.ratio.value = 3.5;
+        this.localMakeupGain.gain.value = 1.08;
+      }
+    }
+  }
+
+  setGateAiDenoiseParam(enabled) {
+    if (!this.localGateWorklet || !this.ctx) return;
+    const param = this.localGateWorklet.parameters.get('aiDenoise');
+    if (!param) return;
+    const val = enabled ? 1 : 0;
     try {
-      this.localGateWorklet?.parameters.get('aiDenoise')?.setTargetAtTime(
-        this.aiDenoiseEnabled ? 1 : 0,
-        this.ctx.currentTime,
-        0.01
-      );
+      if (typeof param.setTargetAtTime === 'function') {
+        param.setTargetAtTime(val, this.ctx.currentTime || 0, 0.01);
+      } else {
+        param.value = val;
+      }
     } catch {}
+  }
+
+  async applyAiDenoiseMode() {
+    if (!this.ctx || !this.localGateWorklet || !this.localLpFilter) {
+      if (this.aiDenoiseMode === 'off') this.notifyDenoiseStatus('off');
+      return;
+    }
+    const mode = this.aiDenoiseMode;
+    const dfnGen = ++this.dfnGeneration;
+
+    if (mode === 'off') {
+      const handle = this.localDfnHandle;
+      this.localDfnHandle = null;
+      if (handle) {
+        try { this.localLpFilter.disconnect(handle.node); } catch {}
+        try { handle.dispose(); } catch {}
+      }
+      this.routeLocalPreGate(false);
+      this.setGateAiDenoiseParam(false);
+      this.notifyDenoiseStatus('off');
+      return;
+    }
+
+    if (mode === 'rnnoise') {
+      const handle = this.localDfnHandle;
+      this.localDfnHandle = null;
+      if (handle) {
+        try { this.localLpFilter.disconnect(handle.node); } catch {}
+        try { handle.dispose(); } catch {}
+      }
+      this.routeLocalPreGate(false);
+      this.setGateAiDenoiseParam(true);
+      await this.ensureRnnoiseLoaded();
+      if (dfnGen !== this.dfnGeneration || !this.localGateWorklet) return;
+      this.notifyDenoiseStatus('rnnoise');
+      return;
+    }
+
+    // mode === 'deepfilternet'
+    // Keep RNNoise active while DeepFilterNet3 downloads/initializes so there is no un-gated gap.
+    this.routeLocalPreGate(false);
+    this.setGateAiDenoiseParam(true);
+    await this.ensureRnnoiseLoaded();
+    if (dfnGen !== this.dfnGeneration || !this.localGateWorklet) return;
+
+    const loader = typeof window !== 'undefined' ? window.FeriaDeepFilterNet : null;
+    if (!loader || typeof loader.createDeepFilterNetNode !== 'function' || this.ctx.sampleRate !== 48000) {
+      this.notifyDenoiseStatus('rnnoise', 'unsupported');
+      return;
+    }
+
+    this.notifyDenoiseStatus('loading');
+    try {
+      const handle = await loader.createDeepFilterNetNode(this.ctx, {
+        speechAttenuationDb: 25,
+        pauseAttenuationDb: 50,
+        pauseGateLookaheadFrames: 3,
+        minSpeechFrames: 2,
+        postGain: true,
+        maxLoad: 0.7,
+        onOverload: () => {
+          if (this.localDfnHandle !== handle) return;
+          this.disposeDeepFilterNet();
+          this.routeLocalPreGate(false);
+          this.setGateAiDenoiseParam(true);
+          this.notifyDenoiseStatus('rnnoise', 'overload');
+        }
+      });
+      await handle.ready;
+      if (dfnGen !== this.dfnGeneration || !this.localGateWorklet || !this.localLpFilter) {
+        handle.dispose();
+        return;
+      }
+      if (this.localDfnHandle && this.localDfnHandle !== handle) {
+        try { this.localDfnHandle.dispose(); } catch {}
+      }
+      this.localDfnHandle = handle;
+      this.routeLocalPreGate(true);
+      // Disable RNNoise inside the gate worklet so we never double-denoise.
+      this.setGateAiDenoiseParam(false);
+      this.notifyDenoiseStatus('deepfilternet');
+    } catch (err) {
+      console.warn('[audio] DeepFilterNet3 unavailable, falling back to RNNoise:', err?.message || err);
+      if (dfnGen === this.dfnGeneration && this.localGateWorklet) {
+        this.routeLocalPreGate(false);
+        this.setGateAiDenoiseParam(true);
+        this.notifyDenoiseStatus('rnnoise', 'fallback');
+      }
+    }
+  }
+
+  setAiDenoiseMode(mode) {
+    const normalized = (mode === 'rnnoise' || mode === 'off') ? mode : 'deepfilternet';
+    this.aiDenoiseMode = normalized;
+    this.aiDenoiseEnabled = normalized !== 'off';
+    this.applyAiDenoiseMode().catch(() => {});
+  }
+
+  setAiDenoiseEnabled(enabled) {
+    this.setAiDenoiseMode(enabled ? 'deepfilternet' : 'off');
   }
 
   setAtmosphericEnabled(enabled) {

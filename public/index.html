@@ -214,10 +214,15 @@
           <input type="range" id="noiseGateSlider" min="0" max="100" step="5" value="25" />
         </label>
 
-        <label class="toggle-pill" title="Neural noise suppression (RNNoise) removes keyboard typing and mouse clicks even while you speak" data-i18n-title="ai_denoise_title">
-          <input type="checkbox" id="aiDenoiseToggle" checked />
+        <div class="toggle-pill ai-denoise-pill" title="AI neural noise suppression (DeepFilterNet3 / RNNoise) removes keyboard typing and clicks even while you speak" data-i18n-title="ai_denoise_title">
           <span data-i18n="ai_denoise_label">AI Denoise</span>
-        </label>
+          <select id="aiDenoiseMode" class="select-compact" aria-label="AI Denoise mode">
+            <option value="deepfilternet" data-i18n="ai_denoise_opt_dfn3">DeepFilterNet3 (Pro)</option>
+            <option value="rnnoise" data-i18n="ai_denoise_opt_rnnoise">RNNoise (Light)</option>
+            <option value="off" data-i18n="ai_denoise_opt_off">Off (Browser)</option>
+          </select>
+          <span id="aiDenoiseStatus" class="ai-denoise-status" data-engine="off"></span>
+        </div>
 
         <label class="toggle-pill" title="Fluent listeners hear intelligible speech with subtle thematic coloration" data-i18n-title="atmo_title">
           <input type="checkbox" id="atmosphericToggle" checked />
@@ -444,6 +449,7 @@
   <script src="/js/audio-protocol.js"></script>
   <script src="/js/dsp-bus-registry.js"></script>
   <script src="/js/peer-session.js"></script>
+  <script src="/js/deepfilternet-loader.js"></script>
   <script src="/js/audio-engine.js"></script>
   <script src="/js/session-recorder.js"></script>
   <script src="/js/i18n.js"></script>

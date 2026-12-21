@@ -1,0 +1,14 @@
+Vendored Asset Attribution
+==========================
+
+1. deepfilternet-worklet-processor.js
+   Source:  @workadventure/noise-suppression@0.2.0
+            https://github.com/workadventure/noise-suppression
+   License: MIT License (Copyright WorkAdventure / The Coding Machine)
+
+2. Runtime binary assets (loaded via CDN + cached in browser CacheStorage):
+   - df_bg.wasm
+   - DeepFilterNet3_onnx.tar.gz
+   Source:  Rikorose/DeepFilterNet (libDF compiled to WebAssembly)
+            https://github.com/Rikorose/DeepFilterNet
+   License: Dual-licensed under MIT OR Apache-2.0
