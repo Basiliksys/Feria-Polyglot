@@ -985,6 +985,41 @@
     }
   });
 
+  let sessionSaveDirHandle = null;
+  const dmRecordFolderBtn = $('dmRecordFolderBtn');
+  if (dmRecordFolderBtn && typeof window.showDirectoryPicker === 'function') {
+    dmRecordFolderBtn.classList.remove('hidden');
+    dmRecordFolderBtn.addEventListener('click', async () => {
+      try {
+        const handle = await window.showDirectoryPicker({ mode: 'readwrite' });
+        if (handle) {
+          sessionSaveDirHandle = handle;
+          const label = $('dmRecordFolderLabel');
+          if (label) label.textContent = `✓ ${handle.name}`;
+          showToast(t('dm_record_folder_set', { name: handle.name }));
+        }
+      } catch {}
+    });
+  }
+
+  async function persistRecordedResult(result, { recovered = false } = {}) {
+    if (!result) return;
+    const saveFn = window.FeriaSessionRecorderUtils?.saveBlobToDirectory;
+    if (sessionSaveDirHandle && typeof saveFn === 'function') {
+      try {
+        await saveFn(sessionSaveDirHandle, result.audioFilename, result.audioBlob);
+        const metaBlob = new Blob([JSON.stringify(result.meta, null, 2)], { type: 'application/json' });
+        await saveFn(sessionSaveDirHandle, result.metaFilename, metaBlob);
+        showToast(t('dm_record_folder_saved', { dir: sessionSaveDirHandle.name, audio: result.audioFilename }));
+        return;
+      } catch {
+        showToast(t('dm_record_folder_fallback'));
+      }
+    }
+    window.FeriaSessionRecorder.triggerDownloads(result);
+    showToast(t(recovered ? 'dm_record_recovered' : 'dm_record_saved', { audio: result.audioFilename }));
+  }
+
   $('dmRecordBtn')?.addEventListener('click', async () => {
     if (!sessionRecorder) return;
     if (sessionRecorder.isRecording()) {
@@ -995,10 +1030,7 @@
       const result = await sessionRecorder.stop();
       audioEngine.stopRecordingTap();
       updateRecordUi(false);
-      if (result) {
-        window.FeriaSessionRecorder.triggerDownloads(result);
-        showToast(t('dm_record_saved', { audio: result.audioFilename }));
-      }
+      await persistRecordedResult(result, { recovered: false });
       return;
     }
 
@@ -1009,6 +1041,9 @@
 
     try {
       const stream = await audioEngine.getRecordingStream();
+      const audioLayout = typeof audioEngine.getRecordingAudioLayout === 'function'
+        ? audioEngine.getRecordingAudioLayout()
+        : 'mono_mixed';
       const participants = [
         {
           clientId: state.clientId || 'dm-self',
@@ -1023,7 +1058,7 @@
           role: p.role || 'player'
         }))
       ];
-      sessionRecorder.start({ stream, participants });
+      sessionRecorder.start({ stream, participants, audioLayout });
       updateRecordUi(true);
       const formatClock = window.FeriaSessionRecorderUtils?.formatDurationClock || ((s) => `${s}s`);
       recordTimerInterval = setInterval(() => {
@@ -2198,8 +2233,7 @@
     try {
       const result = await window.FeriaSessionRecorder.recoverSession(recordingStore, targetId);
       if (result) {
-        window.FeriaSessionRecorder.triggerDownloads(result);
-        showToast(t('dm_record_recovered', { audio: result.audioFilename }));
+        await persistRecordedResult(result, { recovered: true });
       }
       await recordingStore.deleteSession(targetId);
     } catch {}

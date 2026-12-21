@@ -10,7 +10,8 @@ const {
   FeriaSessionRecorder,
   buildSessionFilenames,
   pickSupportedAudioMimeType,
-  formatDurationClock
+  formatDurationClock,
+  saveBlobToDirectory
 } = require('../public/js/session-recorder');
 const dspMod = require('../public/js/dsp-bus-registry');
 const DspBusRegistry = dspMod.DspBusRegistry;
@@ -405,4 +406,142 @@ test('FeriaSessionRecorder pause/resume excludes paused time and persists GM mar
   assert.equal(result.meta.markers.length, 2);
   assert.equal(result.meta.markers[0].category, 'combat');
   assert.equal(result.meta.markers[1].note, 'Релікварій Наякес');
+});
+
+test('PolyglotAudioEngine stereo split routes GM to channel 0 and remote peers to channel 1', async () => {
+  class FakeParam {
+    constructor(v = 0) { this.value = v; }
+    setTargetAtTime(v) { this.value = v; }
+    setValueAtTime(v) { this.value = v; }
+    cancelScheduledValues() {}
+  }
+  class FakeNode {
+    constructor(kind) { this.kind = kind; this.connections = []; }
+    connect(target, outputIdx = 0, inputIdx = 0) {
+      this.connections.push({ target, outputIdx, inputIdx });
+      return target;
+    }
+    disconnect() { this.connections = []; }
+  }
+  class FakeAudioWorkletNode extends FakeNode {
+    constructor() {
+      super('worklet');
+      this.port = { postMessage() {}, onmessage: null };
+      this.parameters = new Map([['noiseGateThreshold', new FakeParam(0)]]);
+    }
+  }
+  class FakeAudioContext {
+    constructor() {
+      this.state = 'running';
+      this.currentTime = 0;
+      this.sampleRate = 48000;
+      this.destination = new FakeNode('dest');
+      this.audioWorklet = { addModule: async () => {} };
+    }
+    async resume() {}
+    createGain() { const n = new FakeNode('gain'); n.gain = new FakeParam(1); return n; }
+    createBiquadFilter() { const n = new FakeNode('biquad'); n.frequency = new FakeParam(1000); n.Q = new FakeParam(1); n.gain = new FakeParam(0); return n; }
+    createConvolver() { return new FakeNode('convolver'); }
+    createDelay() { const n = new FakeNode('delay'); n.delayTime = new FakeParam(0); return n; }
+    createOscillator() { const n = new FakeNode('osc'); n.frequency = new FakeParam(18); n.start = () => {}; return n; }
+    createChannelMerger(ch) { const n = new FakeNode('merger'); n.numberOfInputs = ch; return n; }
+    createBuffer(_ch, len) { return { getChannelData: () => new Float32Array(len) }; }
+    createMediaStreamSource() { return new FakeNode('media-src'); }
+    createMediaStreamDestination() { const n = new FakeNode('media-dest'); n.stream = { id: 'stereo-stream' }; return n; }
+  }
+
+  const sandbox = {
+    console, Date, Math,
+    window: { AudioContext: FakeAudioContext, AudioWorkletNode: FakeAudioWorkletNode },
+    DspBusRegistry,
+    AudioContext: FakeAudioContext,
+    AudioWorkletNode: FakeAudioWorkletNode,
+    document: { createElement: () => ({ play: () => Promise.resolve() }), body: null },
+    navigator: {}
+  };
+  const code = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'audio-engine.js'), 'utf8');
+  vm.runInNewContext(`${code}\nthis.PolyglotAudioEngine = PolyglotAudioEngine;`, sandbox);
+
+  const engine = new sandbox.PolyglotAudioEngine();
+  await engine.ensureInitialized();
+  engine.localMakeupGain = engine.ctx.createGain();
+
+  const peerChain = engine.createProcessingChain(null, 'GIBBERISH', null);
+  engine.peerChains.set('peer-1', peerChain);
+  const selfChain = engine.createProcessingChain(null, 'GIBBERISH', null, { dedicatedBus: true });
+  engine.selfMonitorChain = selfChain;
+
+  const stream = await engine.getRecordingStream();
+  assert.equal(stream.id, 'stereo-stream');
+  assert.equal(engine.getRecordingAudioLayout(), 'stereo_gm_left_players_right');
+  assert.ok(engine.recordingGmBus.connections.some((c) => c.target === engine.recordingMerger && c.inputIdx === 0));
+  assert.ok(engine.recordingPlayersBus.connections.some((c) => c.target === engine.recordingMerger && c.inputIdx === 1));
+  assert.ok(engine.localMakeupGain.connections.some((c) => c.target === engine.recordingGmBus));
+  assert.ok(peerChain.lpFilter.connections.some((c) => c.target === engine.recordingPlayersBus));
+  assert.equal(selfChain.recordTapConnected, false);
+
+  engine.stopRecordingTap();
+  assert.equal(engine.recordingMerger, null);
+  assert.equal(engine.recordingGmBus, null);
+  assert.equal(engine.recordingPlayersBus, null);
+  assert.equal(engine.getRecordingAudioLayout(), 'mono_mixed');
+});
+
+test('FeriaSessionRecorder stores stereo audioLayout and uses 64 kbps for stereo', async () => {
+  let capturedOpts = null;
+  class MockMediaRecorder {
+    static isTypeSupported() { return true; }
+    constructor(_stream, opts) {
+      capturedOpts = opts;
+      this.mimeType = opts.mimeType || 'audio/webm';
+      this.state = 'inactive';
+      this.ondataavailable = null;
+      this.onstop = null;
+    }
+    start() { this.state = 'recording'; }
+    stop() { this.state = 'inactive'; if (this.onstop) this.onstop(); }
+  }
+  class MockBlob {
+    constructor(parts, opts) { this.parts = parts; this.type = opts?.type || ''; }
+  }
+  const recorder = new FeriaSessionRecorder({
+    MediaRecorderCtor: MockMediaRecorder,
+    BlobCtor: MockBlob,
+    now: () => 4000000
+  });
+  recorder.start({ stream: { id: 'stereo' }, participants: [], audioLayout: 'stereo_gm_left_players_right' });
+  assert.equal(capturedOpts.audioBitsPerSecond, 64000);
+  const res = await recorder.stop();
+  assert.equal(res.meta.audioLayout, 'stereo_gm_left_players_right');
+});
+
+test('saveBlobToDirectory writes via FileSystemDirectoryHandle mock', async () => {
+  const written = new Map();
+  const dirHandle = {
+    async getFileHandle(name, opts) {
+      assert.equal(opts.create, true);
+      return {
+        async createWritable() {
+          return {
+            async write(blob) { written.set(name, blob); },
+            async close() {}
+          };
+        }
+      };
+    }
+  };
+  await saveBlobToDirectory(dirHandle, 'session.webm', 'fake-audio');
+  assert.equal(written.get('session.webm'), 'fake-audio');
+});
+
+test('i18n en and uk dictionaries maintain exact key parity for dm_record_* keys', () => {
+  const i18nSrc = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'i18n.js'), 'utf8');
+  const enKeys = new Set([...i18nSrc.matchAll(/^\s*(dm_record_\w+)\s*:/gm)].map((m) => m[1]));
+  assert.ok(enKeys.has('dm_record_folder_btn'));
+  assert.ok(enKeys.has('dm_record_folder_saved'));
+  assert.ok(enKeys.has('dm_record_folder_fallback'));
+  for (const key of enKeys) {
+    const count = (i18nSrc.match(new RegExp(`^\\s*${key}\\s*:`, 'gm')) || []).length;
+    assert.equal(count, 2, `Expected 2 occurrences (en + uk) of i18n key ${key}, got ${count}`);
+  }
 });

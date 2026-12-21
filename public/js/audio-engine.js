@@ -446,9 +446,11 @@ class PolyglotAudioEngine {
     };
 
     if (this.recordDest && !options.dedicatedBus) {
+      const target = this.recordingPlayersBus || this.recordDest;
       try {
-        lpFilter.connect(this.recordDest);
+        lpFilter.connect(target);
         chain.recordTapConnected = true;
+        chain.recordTapTarget = target;
       } catch {}
     }
 
@@ -459,29 +461,63 @@ class PolyglotAudioEngine {
   ensureRecordDestination() {
     if (!this.recordDest && this.ctx) {
       this.recordDest = this.ctx.createMediaStreamDestination();
+      if (typeof this.ctx.createChannelMerger === 'function') {
+        try {
+          const merger = this.ctx.createChannelMerger(2);
+          const gmBus = this.ctx.createGain();
+          const playersBus = this.ctx.createGain();
+          gmBus.gain.value = 1.0;
+          playersBus.gain.value = 1.0;
+          gmBus.connect(merger, 0, 0);
+          playersBus.connect(merger, 0, 1);
+          merger.connect(this.recordDest);
+          this.recordingMerger = merger;
+          this.recordingGmBus = gmBus;
+          this.recordingPlayersBus = playersBus;
+          this.recordingAudioLayout = 'stereo_gm_left_players_right';
+        } catch {
+          this.recordingMerger = null;
+          this.recordingGmBus = null;
+          this.recordingPlayersBus = null;
+          this.recordingAudioLayout = 'mono_mixed';
+        }
+      } else {
+        this.recordingMerger = null;
+        this.recordingGmBus = null;
+        this.recordingPlayersBus = null;
+        this.recordingAudioLayout = 'mono_mixed';
+      }
     }
     return this.recordDest;
   }
 
+  getRecordingAudioLayout() {
+    return this.recordingAudioLayout || 'mono_mixed';
+  }
+
   /**
-   * Returns a mixed MediaStream of local mic + all remote peers' pre-DSP clean
-   * audio so GM session recordings are always intelligible regardless of language
-   * scrambling or local muting.
+   * Returns a MediaStream of local GM mic + all remote peers' pre-DSP clean audio.
+   * When ChannelMergerNode is available, records stereo: Left (ch 0) = GM mic,
+   * Right (ch 1) = mixed remote players so transcription avoids crosstalk.
    */
   async getRecordingStream() {
     await this.ensureInitialized();
     const dest = this.ensureRecordDestination();
+    const gmTarget = this.recordingGmBus || dest;
+    const playersTarget = this.recordingPlayersBus || dest;
     if (this.localMakeupGain && !this.recordLocalConnected) {
       try {
-        this.localMakeupGain.connect(dest);
+        this.localMakeupGain.connect(gmTarget);
         this.recordLocalConnected = true;
+        this.recordLocalTarget = gmTarget;
       } catch {}
     }
     for (const chain of this.peerChains.values()) {
       if (!chain.dedicatedBus && chain.lpFilter && !chain.recordTapConnected) {
         try {
-          chain.lpFilter.connect(dest);
+          chain.lpFilter.connect(playersTarget);
           chain.recordTapConnected = true;
+          chain.recordTapTarget = playersTarget;
         } catch {}
       }
     }
@@ -491,17 +527,28 @@ class PolyglotAudioEngine {
   stopRecordingTap() {
     const dest = this.recordDest;
     if (dest) {
+      const localTarget = this.recordLocalTarget || this.recordingGmBus || dest;
       if (this.localMakeupGain && this.recordLocalConnected) {
-        try { this.localMakeupGain.disconnect(dest); } catch {}
+        try { this.localMakeupGain.disconnect(localTarget); } catch {}
       }
       for (const chain of this.peerChains.values()) {
+        const tapTarget = chain.recordTapTarget || this.recordingPlayersBus || dest;
         if (chain.lpFilter && chain.recordTapConnected) {
-          try { chain.lpFilter.disconnect(dest); } catch {}
+          try { chain.lpFilter.disconnect(tapTarget); } catch {}
         }
         chain.recordTapConnected = false;
+        chain.recordTapTarget = null;
       }
     }
+    try { this.recordingGmBus?.disconnect(); } catch {}
+    try { this.recordingPlayersBus?.disconnect(); } catch {}
+    try { this.recordingMerger?.disconnect(); } catch {}
+    this.recordingGmBus = null;
+    this.recordingPlayersBus = null;
+    this.recordingMerger = null;
+    this.recordingAudioLayout = null;
     this.recordLocalConnected = false;
+    this.recordLocalTarget = null;
     this.recordDest = null;
   }
 
@@ -899,9 +946,11 @@ class PolyglotAudioEngine {
     this.localCompressor.connect(this.localMakeupGain);
     this.localMakeupGain.connect(this.localDest);
     if (this.recordDest) {
+      const gmTarget = this.recordingGmBus || this.recordDest;
       try {
-        this.localMakeupGain.connect(this.recordDest);
+        this.localMakeupGain.connect(gmTarget);
         this.recordLocalConnected = true;
+        this.recordLocalTarget = gmTarget;
       } catch {}
     }
 

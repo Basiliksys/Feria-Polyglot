@@ -195,6 +195,7 @@
       this.startedAtMs = 0;
       this.startedAt = null;
       this.mimeType = '';
+      this.audioLayout = 'mono_mixed';
       this.participants = [];
       this.speakerEvents = [];
       this.chronicle = [];
@@ -254,7 +255,7 @@
       return marker;
     }
 
-    start({ stream, participants = [], mimeType } = {}) {
+    start({ stream, participants = [], mimeType, audioLayout = 'mono_mixed' } = {}) {
       if (this.recording) {
         throw new Error('Session recording is already active');
       }
@@ -267,12 +268,15 @@
 
       this.reset();
       const chosenMime = mimeType !== undefined ? mimeType : pickSupportedAudioMimeType(this.MediaRecorderCtor);
-      const recorderOpts = { audioBitsPerSecond: 48000 };
+      const layout = audioLayout || 'mono_mixed';
+      const audioBitsPerSecond = layout === 'stereo_gm_left_players_right' ? 64000 : 48000;
+      const recorderOpts = { audioBitsPerSecond };
       if (chosenMime) recorderOpts.mimeType = chosenMime;
 
       const recorder = new this.MediaRecorderCtor(stream, recorderOpts);
       this.mediaRecorder = recorder;
       this.mimeType = recorder.mimeType || chosenMime || 'audio/webm';
+      this.audioLayout = layout;
       this.startedAtMs = this.now();
       this.startedAt = new Date(this.startedAtMs).toISOString();
       this.sessionId = `rec-${this.startedAtMs}-${Math.random().toString(36).slice(2, 8)}`;
@@ -318,6 +322,7 @@
         updatedAt: savedAt,
         durationSec: this.getElapsedSeconds(),
         mimeType: this.mimeType || 'audio/webm',
+        audioLayout: this.audioLayout || 'mono_mixed',
         audioFilename: this.filenames.audioFilename,
         metaFilename: this.filenames.metaFilename,
         participants: this.participants,
@@ -460,6 +465,7 @@
         stoppedAt: new Date(stoppedAtMs).toISOString(),
         durationSec,
         mimeType: this.mimeType || 'audio/webm',
+        audioLayout: this.audioLayout || 'mono_mixed',
         participants: this.participants,
         speakerEvents: this.speakerEvents,
         chronicle: this.chronicle,
@@ -495,6 +501,7 @@
         stoppedAt: session.updatedAt || session.startedAt,
         durationSec: Number(session.durationSec || 0),
         mimeType,
+        audioLayout: session.audioLayout || 'mono_mixed',
         participants: session.participants || [],
         speakerEvents: session.speakerEvents || [],
         chronicle: session.chronicle || [],
@@ -536,11 +543,23 @@
     return parts;
   }
 
+  async function saveBlobToDirectory(dirHandle, filename, blob) {
+    if (!dirHandle || typeof dirHandle.getFileHandle !== 'function') {
+      throw new Error('Valid directory handle is required');
+    }
+    const fileHandle = await dirHandle.getFileHandle(filename, { create: true });
+    const writable = await fileHandle.createWritable();
+    await writable.write(blob);
+    await writable.close();
+    return filename;
+  }
+
   return {
     FeriaSessionRecorder,
     SessionRecordingStore,
     buildSessionFilenames,
     pickSupportedAudioMimeType,
-    formatDurationClock
+    formatDurationClock,
+    saveBlobToDirectory
   };
 }));
